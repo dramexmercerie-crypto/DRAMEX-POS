@@ -1,0 +1,333 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, CheckCircle2, PackagePlus } from 'lucide-react';
+import { usePos } from '../context/PosContext';
+import { AppPage, TransactionRecord } from '../types';
+import { formatDateFr, formatMoney, formatNumberFr, getMonthRange, getTodayStr } from '../utils/finance';
+import { TransactionEditModal } from './Modals';
+import { ShopHeaderPill } from './ShopHeaderPill';
+
+interface AchatsPageProps {
+  onNavigate: (page: AppPage) => void;
+}
+
+export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
+  const { paymentMethods, transactions, settings, addTransaction } = usePos();
+  const activeMethods = useMemo(() => paymentMethods.filter((m) => m.active), [paymentMethods]);
+
+  const [productName, setProductName] = useState('');
+  const [quantityStr, setQuantityStr] = useState('1');
+  const [unitPriceStr, setUnitPriceStr] = useState('');
+  const [manualTotalStr, setManualTotalStr] = useState('');
+  const [supplier, setSupplier] = useState('');
+  const [paymentMethodId, setPaymentMethodId] = useState('cash');
+  const [dateStr, setDateStr] = useState(getTodayStr());
+  const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
+
+  const qty = Math.max(1, Math.round(Number(quantityStr) || 0));
+  const unitPrice = Math.max(0, Math.round(Number(unitPriceStr) || 0));
+  const computedTotal =
+    manualTotalStr.trim() !== ''
+      ? Math.max(0, Math.round(Number(manualTotalStr) || 0))
+      : qty * unitPrice;
+
+  const purchasesList = useMemo(
+    () => transactions.filter((t) => t.type === 'purchase'),
+    [transactions]
+  );
+
+  const monthTotal = useMemo(() => {
+    const { start, end } = getMonthRange();
+    return purchasesList
+      .filter((t) => t.dateStr >= start && t.dateStr <= end)
+      .reduce((sum, t) => sum + t.amount, 0);
+  }, [purchasesList]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!productName.trim()) {
+      setErrorMsg('Saisissez le nom du produit.');
+      return;
+    }
+    if (computedTotal <= 0) {
+      setErrorMsg('Le prix d’achat total doit être supérieur à 0 FCFA.');
+      return;
+    }
+    const effectiveUnit =
+      unitPrice > 0 ? unitPrice : Math.max(1, Math.round(computedTotal / Math.max(1, qty)));
+
+    const selectedPm =
+      activeMethods.find((m) => m.id === paymentMethodId) || activeMethods[0];
+
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await addTransaction({
+        type: 'purchase',
+        amount: computedTotal,
+        paymentMethodId: selectedPm?.id || 'cash',
+        paymentMethodName: selectedPm?.name || 'Espèces',
+        paymentChannel: selectedPm?.channel || 'cash',
+        transferDirection: 'none',
+        productName: productName.trim(),
+        quantity: qty,
+        unitPrice: effectiveUnit,
+        supplier: supplier.trim(),
+        description: `${productName.trim()} (${qty} × ${formatNumberFr(effectiveUnit)} ${settings.currency})`,
+        dateStr,
+        occurredAt: Date.now(),
+      });
+      setProductName('');
+      setQuantityStr('1');
+      setUnitPriceStr('');
+      setManualTotalStr('');
+      setSupplier('');
+      setDateStr(getTodayStr());
+      setToast(`Achat enregistré : ${formatMoney(computedTotal, settings.currency)}`);
+      setTimeout(() => setToast(null), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erreur lors de l'enregistrement.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-h-full flex flex-col bg-[#006B68]">
+      {toast && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-[#0E2B2E] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Header */}
+      <div className="px-4 pt-safe pb-5 lg:px-8 lg:pt-6">
+        <div className="max-w-6xl mx-auto">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate('caisse')}
+                aria-label="Retour à la caisse"
+                className="w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25 transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <div>
+                <h1 className="text-lg font-bold text-white">Achats de marchandises</h1>
+                <p className="text-xs text-white/80">
+                  Stock acheté ce mois : <span className="font-semibold tabular-nums">{formatMoney(monthTotal, settings.currency)}</span>
+                </p>
+              </div>
+            </div>
+            <ShopHeaderPill />
+          </div>
+        </div>
+      </div>
+
+      {/* White Sheet */}
+      <div className="flex-1 bg-white rounded-t-[28px] lg:rounded-t-[32px] px-4 pt-6 pb-24 lg:px-8 lg:py-8">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left Form */}
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="lg:col-span-5 rounded-2xl border border-slate-200 bg-[#F8FAFB] p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-[#D1EAE7] text-[#006B68] flex items-center justify-center">
+                <PackagePlus className="w-5 h-5" />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-[#0E2B2E]">Nouvel achat de stock</h2>
+                <p className="text-xs text-slate-500">Enregistré séparément des dépenses courantes</p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Nom du produit
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                placeholder="Ex : Fil, Boutons, Fermeture, Tissu..."
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Quantité achetée
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  required
+                  value={quantityStr}
+                  onChange={(e) => {
+                    setQuantityStr(e.target.value);
+                    setManualTotalStr('');
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Prix unitaire ({settings.currency})
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  required
+                  value={unitPriceStr}
+                  onChange={(e) => {
+                    setUnitPriceStr(e.target.value);
+                    setManualTotalStr('');
+                  }}
+                  placeholder="Ex : 500"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Prix d’achat total ({settings.currency})
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="1"
+                value={manualTotalStr !== '' ? manualTotalStr : computedTotal > 0 ? String(computedTotal) : ''}
+                onChange={(e) => setManualTotalStr(e.target.value)}
+                placeholder="Calculé automatiquement"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-lg font-bold text-[#006B68] tabular-nums focus:outline-none focus:border-[#006B68]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Payé par
+                </label>
+                <select
+                  value={paymentMethodId}
+                  onChange={(e) => setPaymentMethodId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+                >
+                  {activeMethods.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Date d’achat
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={dateStr}
+                  onChange={(e) => setDateStr(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Fournisseur (facultatif)
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                placeholder="Ex : Grossiste Sandaga, Établissements Diallo..."
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+              />
+            </div>
+
+            {errorMsg && (
+              <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {errorMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full h-12 rounded-full bg-[#FF9500] hover:bg-[#E88600] text-white font-semibold text-sm transition-colors disabled:opacity-60"
+            >
+              {saving ? 'Enregistrement...' : 'Enregistrer l’achat'}
+            </button>
+          </form>
+
+          {/* Right List */}
+          <div className="lg:col-span-7">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-bold text-[#0E2B2E]">
+                Historique des achats de stock ({purchasesList.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('depenses')}
+                className="text-xs font-semibold text-[#006B68] hover:underline"
+              >
+                Aller aux Dépenses →
+              </button>
+            </div>
+
+            {purchasesList.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+                Aucun achat de marchandise enregistré.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+                {purchasesList.map((tx) => (
+                  <button
+                    key={tx.id}
+                    type="button"
+                    onClick={() => setEditingTx(tx)}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-[#F8FAFB] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#0E2B2E] truncate">
+                        {tx.productName} ·{' '}
+                        <span className="font-normal text-slate-600">
+                          {tx.quantity} × {formatMoney(tx.unitPrice, settings.currency, true)}
+                        </span>
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        {formatDateFr(tx.dateStr)} · {tx.paymentMethodName}
+                        {tx.supplier ? ` · ${tx.supplier}` : ''}
+                      </p>
+                    </div>
+                    <span className="text-sm font-bold text-[#0E2B2E] tabular-nums shrink-0">
+                      {formatMoney(tx.amount, settings.currency, true)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <TransactionEditModal transaction={editingTx} onClose={() => setEditingTx(null)} />
+    </div>
+  );
+};

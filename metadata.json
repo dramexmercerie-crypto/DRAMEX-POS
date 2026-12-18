@@ -1,0 +1,6 @@
+{
+  "name": "Caisse Mercerie",
+  "description": "Application POS ultra simple et rapide pour mercerie : encaissements en FCFA, suivi espèces et mobile money, dépenses, achats de marchandises et rapports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
