@@ -64,31 +64,55 @@ export function formatDateFr(dateStr: string): string {
 }
 
 /**
- * Safely evaluates a sum expression like "200+1600+250" without using eval.
+ * Safely evaluates an expression containing + and × (e.g. "200×3+500") without using eval.
  */
 export function evaluateKeypadExpression(expr: string): number {
   if (!expr) return 0;
-  const parts = expr.split('+');
+  const normalized = expr.replace(/[*xX]/g, '×');
+  const terms = normalized.split('+');
   let sum = 0;
-  for (const part of parts) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    const num = Number(trimmed);
-    if (Number.isFinite(num) && num >= 0) {
-      sum += num;
+
+  for (const term of terms) {
+    const trimmedTerm = term.trim();
+    if (!trimmedTerm) continue;
+
+    const factors = trimmedTerm.split('×');
+    let product = 1;
+    let hasFactor = false;
+
+    for (const factor of factors) {
+      const trimmedFactor = factor.trim();
+      if (!trimmedFactor) continue;
+      const num = Number(trimmedFactor);
+      if (Number.isFinite(num) && num >= 0) {
+        product *= num;
+        hasFactor = true;
+      }
+    }
+
+    if (hasFactor) {
+      sum += product;
     }
   }
+
   return Math.min(Math.round(sum), FIELD_LIMITS.maxAmount);
 }
 
 export function formatKeypadDisplay(expr: string): string {
   if (!expr) return '0';
-  return expr
+  const normalized = expr.replace(/[*xX]/g, '×');
+  return normalized
     .split('+')
-    .map((part) => {
-      if (part === '') return '';
-      const num = Number(part);
-      return Number.isFinite(num) ? formatNumberFr(num) : part;
+    .map((term) => {
+      if (term === '') return '';
+      return term
+        .split('×')
+        .map((factor) => {
+          if (factor === '') return '';
+          const num = Number(factor);
+          return Number.isFinite(num) ? formatNumberFr(num) : factor;
+        })
+        .join(' × ');
     })
     .join(' + ');
 }

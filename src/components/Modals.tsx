@@ -18,7 +18,7 @@ import {
   TransactionRecord,
   TransferDirection,
 } from '../types';
-import { formatMoney, formatNumberFr, getTodayStr } from '../utils/finance';
+import { formatKeypadDisplay, formatMoney, getTodayStr } from '../utils/finance';
 
 interface PaymentSheetModalProps {
   open: boolean;
@@ -100,9 +100,9 @@ export const PaymentSheetModal: React.FC<PaymentSheetModalProps> = ({
             <p className="text-3xl font-bold text-[#0E2B2E] tabular-nums mt-0.5">
               {formatMoney(amount, settings.currency)}
             </p>
-            {expression && expression.includes('+') && (
+            {expression && (expression.includes('+') || expression.includes('×')) && (
               <p className="text-xs text-slate-500 mt-1 tabular-nums">
-                Détail : {expression.split('+').map((p) => formatNumberFr(Number(p) || 0)).join(' + ')}
+                Détail : {formatKeypadDisplay(expression)}
               </p>
             )}
           </div>
