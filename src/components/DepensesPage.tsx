@@ -84,7 +84,7 @@ export const DepensesPage: React.FC<DepensesPageProps> = ({ onNavigate }) => {
   };
 
   return (
-    <div className="min-h-full flex flex-col bg-[#006B68]">
+    <div className="min-h-full flex flex-col pos-header-bg">
       {toast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-[#0E2B2E] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -226,7 +226,7 @@ export const DepensesPage: React.FC<DepensesPageProps> = ({ onNavigate }) => {
             <button
               type="submit"
               disabled={saving}
-              className="w-full h-12 rounded-full bg-[#FF9500] hover:bg-[#E88600] text-white font-semibold text-sm transition-colors disabled:opacity-60"
+              className="w-full h-12 rounded-full cta-orange-active text-white font-bold text-sm transition-all disabled:opacity-60"
             >
               {saving ? 'Enregistrement...' : 'Enregistrer la dépense'}
             </button>

@@ -15,7 +15,6 @@ import {
 import { usePos } from '../context/PosContext';
 import { AppPage, TransactionRecord, TransactionType } from '../types';
 import {
-  formatDateTimeFr,
   formatMoney,
   getMonthRange,
   getTodayStr,
@@ -27,19 +26,13 @@ import {
   TransactionEditModal,
 } from './Modals';
 import { ShopHeaderPill } from './ShopHeaderPill';
+import { TRANSACTION_TYPE_LABEL, TransactionRow } from './TransactionRow';
 
 interface TransactionsPageProps {
   onNavigate: (page: AppPage) => void;
 }
 
 type DateFilterPreset = 'all' | 'today' | 'week' | 'month' | 'custom';
-
-const TYPE_LABEL: Record<TransactionType, string> = {
-  sale: 'Vente',
-  expense: 'Dépense',
-  purchase: 'Achat stock',
-  transfer: 'Transfert',
-};
 
 export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }) => {
   const { transactions, balances, settings, hideBalances } = usePos();
@@ -76,7 +69,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
           tx.categoryName,
           tx.productName,
           tx.supplier,
-          TYPE_LABEL[tx.type],
+          TRANSACTION_TYPE_LABEL[tx.type],
           String(tx.amount),
         ]
           .join(' ')
@@ -94,14 +87,14 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
   };
 
   return (
-    <div className="min-h-full flex flex-col bg-[#006B68]">
+    <div className="min-h-full flex flex-col pos-header-bg">
       {infoToast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#0E2B2E] text-white px-4 py-2 text-xs font-semibold shadow-lg">
           {infoToast}
         </div>
       )}
 
-      {/* Teal Header matching Screenshot 1 */}
+      {/* Teal Header */}
       <div className="px-4 pt-safe pb-5 lg:px-8 lg:pt-6">
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center justify-between gap-3">
@@ -110,7 +103,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
               type="button"
               onClick={() => onNavigate('caisse')}
               aria-label="Nouvelle vente en caisse"
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white px-3.5 py-2 text-xs font-semibold transition-colors min-h-[44px]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/12 hover:bg-white/22 text-white px-3.5 py-2 text-xs font-semibold transition-all min-h-[44px]"
             >
               <Plus className="w-4 h-4" />
               <span>Encaisser</span>
@@ -118,7 +111,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
           </div>
 
           {/* Two-column Digital & Cash Balance strip */}
-          <div className="mt-5 grid grid-cols-2 divide-x divide-white/25">
+          <div className="mt-5 grid grid-cols-2 divide-x divide-white/20">
             <div className="pr-4">
               <p className="text-xs text-white/80 font-medium">Solde digital</p>
               <p className="text-2xl font-bold text-white tabular-nums mt-1">
@@ -136,14 +129,14 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
       </div>
 
       {/* Rounded White Sheet */}
-      <div className="flex-1 bg-white rounded-t-[28px] lg:rounded-t-[32px] px-4 pt-5 pb-24 lg:px-8 lg:py-8 shadow-[0_-4px_24px_rgba(0,0,0,0.06)]">
+      <div className="flex-1 bg-white rounded-t-[28px] lg:rounded-t-[32px] px-4 pt-5 pb-24 lg:px-8 lg:py-8 shadow-[0_-8px_30px_rgba(0,40,40,0.14)]">
         <div className="max-w-6xl mx-auto">
-          {/* 4 Shortcut Buttons matching Screenshot 1 */}
+          {/* 4 Shortcut Buttons */}
           <div className="grid grid-cols-4 gap-2.5 sm:gap-4 max-w-2xl">
             <button
               type="button"
               onClick={resetFilters}
-              className="flex flex-col items-center justify-center rounded-2xl bg-[#CCE7E3] py-3.5 px-2 text-[#006B68] hover:bg-[#BFE0DB] active:scale-[0.98] transition-all min-h-[82px]"
+              className="flex flex-col items-center justify-center rounded-2xl bg-[#D1EAE6] border border-[#BBDCD7] py-3.5 px-2 text-[#005B58] hover:bg-[#C1E2DD] active:scale-[0.98] transition-all min-h-[82px]"
             >
               <History className="w-6 h-6 mb-1.5" />
               <span className="text-xs font-semibold whitespace-nowrap">Historique</span>
@@ -152,7 +145,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
             <button
               type="button"
               onClick={() => onNavigate('rapports')}
-              className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] py-3.5 px-2 text-[#006B68] hover:bg-[#E8EFF5] active:scale-[0.98] transition-all min-h-[82px]"
+              className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] py-3.5 px-2 text-[#006B68] hover:bg-[#E9F0F5] active:scale-[0.98] transition-all min-h-[82px]"
             >
               <BarChart3 className="w-6 h-6 mb-1.5" />
               <span className="text-xs font-semibold whitespace-nowrap">Rapports</span>
@@ -161,7 +154,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
             <button
               type="button"
               onClick={() => setRetraitOpen(true)}
-              className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] py-3.5 px-2 text-[#006B68] hover:bg-[#E8EFF5] active:scale-[0.98] transition-all min-h-[82px]"
+              className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] py-3.5 px-2 text-[#006B68] hover:bg-[#E9F0F5] active:scale-[0.98] transition-all min-h-[82px]"
             >
               <ArrowLeftRight className="w-6 h-6 mb-1.5" />
               <span className="text-xs font-semibold whitespace-nowrap">Retrait</span>
@@ -170,7 +163,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
             <button
               type="button"
               onClick={() => setPaiementOpen(true)}
-              className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] py-3.5 px-2 text-[#006B68] hover:bg-[#E8EFF5] active:scale-[0.98] transition-all min-h-[82px]"
+              className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] py-3.5 px-2 text-[#006B68] hover:bg-[#E9F0F5] active:scale-[0.98] transition-all min-h-[82px]"
             >
               <Coins className="w-6 h-6 mb-1.5" />
               <span className="text-xs font-semibold whitespace-nowrap">Paiement</span>
@@ -339,53 +332,14 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
             </div>
           ) : (
             <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
-              {filteredTransactions.map((tx) => {
-                const isPositive = tx.type === 'sale';
-                const isTransfer = tx.type === 'transfer';
-                const primaryTitle =
-                  tx.type === 'purchase'
-                    ? `${tx.productName} (${tx.quantity} × ${formatMoney(tx.unitPrice, settings.currency, true)})`
-                    : tx.type === 'expense'
-                      ? `${tx.categoryName || 'Dépense'}${tx.description ? ` · ${tx.description}` : ''}`
-                      : tx.description || TYPE_LABEL[tx.type];
-
-                return (
-                  <button
-                    key={tx.id}
-                    type="button"
-                    onClick={() => setEditingTx(tx)}
-                    className="w-full flex items-center justify-between gap-3 py-3.5 px-1 text-left hover:bg-[#F8FAFB] rounded-xl transition-colors"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-[#0E2B2E] truncate">
-                        {primaryTitle}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5 truncate">
-                        {formatDateTimeFr(tx.occurredAt)} · {TYPE_LABEL[tx.type]} ·{' '}
-                        {isTransfer
-                          ? tx.transferDirection === 'digital_to_cash'
-                            ? `${tx.paymentMethodName} → Espèces`
-                            : `Espèces → ${tx.paymentMethodName}`
-                          : tx.paymentMethodName}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span
-                        className={`text-sm font-bold tabular-nums ${
-                          isPositive
-                            ? 'text-emerald-700'
-                            : isTransfer
-                              ? 'text-[#006B68]'
-                              : 'text-red-600'
-                        }`}
-                      >
-                        {isPositive ? '+' : isTransfer ? '⇄ ' : '−'}
-                        {formatMoney(tx.amount, settings.currency, true)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+              {filteredTransactions.map((tx) => (
+                <TransactionRow
+                  key={tx.id}
+                  transaction={tx}
+                  currency={settings.currency}
+                  onSelect={setEditingTx}
+                />
+              ))}
             </div>
           )}
         </div>

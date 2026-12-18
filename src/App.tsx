@@ -28,7 +28,7 @@ function AppShell() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#006B68] flex items-center justify-center text-white text-sm font-medium">
+      <div className="min-h-screen pos-header-bg flex items-center justify-center text-white text-sm font-semibold">
         Chargement de la caisse...
       </div>
     );
@@ -64,14 +64,14 @@ function AppShell() {
   return (
     <div className="min-h-screen flex bg-[#F4F7F8]">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200/80 z-30">
         <div className="px-5 py-5 border-b border-slate-100 flex items-center gap-3">
-          <span className="w-9 h-9 rounded-xl bg-[#006B68] text-white flex items-center justify-center shrink-0">
+          <span className="w-10 h-10 rounded-xl pos-header-bg text-white flex items-center justify-center shrink-0 shadow-xs">
             <Store className="w-5 h-5" />
           </span>
           <div className="min-w-0">
             <p className="text-sm font-bold text-[#0E2B2E] truncate">{settings.shopName}</p>
-            <p className="text-[11px] text-slate-500">{settings.currency}</p>
+            <p className="text-[11px] font-medium text-slate-500">{settings.currency}</p>
           </div>
         </div>
 
@@ -83,10 +83,10 @@ function AppShell() {
                 key={item.id}
                 type="button"
                 onClick={() => setActivePage(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                   active
-                    ? 'bg-[#006B68] text-white'
-                    : 'text-slate-600 hover:bg-[#F4F7FA] hover:text-[#0E2B2E]'
+                    ? 'pos-header-bg text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-[#F3F7F9] hover:text-[#0E2B2E]'
                 }`}
               >
                 {item.icon}
@@ -123,10 +123,10 @@ function AppShell() {
         </div>
       </main>
 
-      {/* Mobile Bottom 4-Tab Bar matching Screenshot 1 & 3 */}
+      {/* Mobile Bottom 4-Tab Bar */}
       <nav
         aria-label="Navigation principale"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(14,43,46,0.05)] pb-safe"
       >
         <div className="grid grid-cols-4 h-16">
           {bottomTabs.map((tab) => {
@@ -141,10 +141,12 @@ function AppShell() {
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0 left-2 right-2 h-[3px] rounded-b-full bg-[#006B68]" />
+                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-[3px] rounded-b-full bg-[#006B68]" />
                 )}
-                {tab.icon}
-                <span className="text-[11px] font-semibold whitespace-nowrap">
+                <span className={active ? 'scale-105 transition-transform' : ''}>
+                  {tab.icon}
+                </span>
+                <span className={`text-[11px] whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
                   {tab.label}
                 </span>
               </button>

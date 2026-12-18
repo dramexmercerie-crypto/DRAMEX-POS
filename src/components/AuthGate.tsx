@@ -23,9 +23,9 @@ export const AuthGate: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#006B68] flex flex-col justify-between p-5 sm:p-8">
+    <div className="min-h-screen pos-header-bg flex flex-col justify-between p-5 sm:p-8">
       <div className="max-w-md w-full mx-auto pt-8 text-center text-white">
-        <div className="w-16 h-16 rounded-2xl bg-[#FF9500] text-white flex items-center justify-center mx-auto shadow-lg">
+        <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#FFA01A] to-[#EA7800] text-white flex items-center justify-center mx-auto shadow-lg">
           <Store className="w-8 h-8" />
         </div>
         <h1 className="text-2xl sm:text-3xl font-bold mt-5 tracking-tight">
@@ -36,12 +36,12 @@ export const AuthGate: React.FC = () => {
         </p>
       </div>
 
-      <div className="max-w-md w-full mx-auto bg-white rounded-[28px] p-6 shadow-xl space-y-4 mt-8">
+      <div className="max-w-md w-full mx-auto bg-white rounded-[28px] p-6 shadow-2xl space-y-4 mt-8">
         <button
           type="button"
           disabled={loading}
           onClick={() => void handleGoogleLogin()}
-          className="w-full py-3.5 px-4 rounded-full bg-[#FF9500] hover:bg-[#E88600] text-white font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors shadow-sm disabled:opacity-60"
+          className="w-full py-3.5 px-4 rounded-full cta-orange-active text-white font-bold text-sm flex items-center justify-center gap-2.5 transition-all disabled:opacity-60"
         >
           <Cloud className="w-4 h-4" />
           <span>{loading ? 'Connexion...' : 'Continuer avec Google (Sync Cloud)'}</span>

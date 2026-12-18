@@ -2,44 +2,71 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   CheckCircle2,
+  ChevronRight,
+  Clock,
   Delete,
   PackagePlus,
   ReceiptText,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
-import { AppPage } from '../types';
+import { AppPage, TransactionRecord } from '../types';
 import {
   evaluateKeypadExpression,
-  formatDateTimeFr,
   formatKeypadDisplay,
   formatMoney,
   getTodayStr,
 } from '../utils/finance';
-import { PaymentSheetModal } from './Modals';
+import { PaymentSheetModal, TransactionEditModal } from './Modals';
 import { ShopHeaderPill } from './ShopHeaderPill';
+import { TransactionRow } from './TransactionRow';
 
 interface CaissePageProps {
   onNavigate: (page: AppPage) => void;
 }
 
+const QUICK_AMOUNTS = [200, 500, 1000, 2000, 5000] as const;
+
 export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
   const { transactions, settings, balances, hideBalances } = usePos();
   const [expression, setExpression] = useState('');
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
+  const [historyScope, setHistoryScope] = useState<'today' | 'all'>('today');
   const [toast, setToast] = useState<string | null>(null);
 
   const totalAmount = useMemo(() => evaluateKeypadExpression(expression), [expression]);
+  const hasFormula = expression.includes('+');
 
   const todayStats = useMemo(() => {
     const today = getTodayStr();
-    const todaySales = transactions.filter((t) => t.type === 'sale' && t.dateStr === today);
-    const total = todaySales.reduce((acc, t) => acc + t.amount, 0);
+    const todayOps = transactions.filter((t) => t.dateStr === today);
+    let salesTotal = 0;
+    let salesCount = 0;
+    let outflowsTotal = 0;
+
+    for (const t of todayOps) {
+      if (t.type === 'sale') {
+        salesTotal += t.amount;
+        salesCount += 1;
+      } else if (t.type === 'expense' || t.type === 'purchase') {
+        outflowsTotal += t.amount;
+      }
+    }
+
     return {
-      total,
-      count: todaySales.length,
-      recent: todaySales.slice(0, 6),
+      salesTotal,
+      salesCount,
+      outflowsTotal,
+      ops: todayOps,
     };
   }, [transactions]);
+
+  const visibleHistory = useMemo(() => {
+    if (historyScope === 'today') {
+      return todayStats.ops.slice(0, 12);
+    }
+    return transactions.slice(0, 15);
+  }, [historyScope, todayStats.ops, transactions]);
 
   const appendDigit = useCallback((digit: string) => {
     setExpression((prev) => {
@@ -51,6 +78,14 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
         return parts.join('+');
       }
       return prev + digit;
+    });
+  }, []);
+
+  const appendQuickAmount = useCallback((val: number) => {
+    setExpression((prev) => {
+      if (!prev) return String(val);
+      if (prev.endsWith('+')) return `${prev}${val}`;
+      return `${prev}+${val}`;
     });
   }, []);
 
@@ -76,7 +111,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (paymentOpen) return;
+      if (paymentOpen || editingTx) return;
       if (
         document.activeElement &&
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)
@@ -99,7 +134,16 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paymentOpen, appendDigit, appendPlus, handleBackspace, handleClear, openCheckout, totalAmount]);
+  }, [
+    paymentOpen,
+    editingTx,
+    appendDigit,
+    appendPlus,
+    handleBackspace,
+    handleClear,
+    openCheckout,
+    totalAmount,
+  ]);
 
   const handleSaleSuccess = (methodName: string, amount: number) => {
     setPaymentOpen(false);
@@ -109,71 +153,174 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
   };
 
   const displayStr = formatKeypadDisplay(expression);
+  const formattedTotal = formatMoney(totalAmount, settings.currency, true);
+
+  const renderHistoryBlock = () => (
+    <section aria-label="Historique des opérations" className="w-full">
+      <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-[15px] font-bold text-[#0E2B2E] whitespace-nowrap">
+            Historique
+          </h2>
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F8] border border-[#E3EAF0]">
+            <button
+              type="button"
+              onClick={() => setHistoryScope('today')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                historyScope === 'today'
+                  ? 'bg-white text-[#006B68] shadow-xs'
+                  : 'text-slate-500 hover:text-[#0E2B2E]'
+              }`}
+            >
+              Jour ({todayStats.ops.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryScope('all')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                historyScope === 'all'
+                  ? 'bg-white text-[#006B68] shadow-xs'
+                  : 'text-slate-500 hover:text-[#0E2B2E]'
+              }`}
+            >
+              Tout
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('transactions')}
+          className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#006B68] hover:underline whitespace-nowrap shrink-0"
+        >
+          <span>Voir tout</span>
+          <ChevronRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Quiet unboxed daily flow summary */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mb-2">
+        <span>
+          Ventes :{' '}
+          <strong className="font-semibold text-emerald-700 tabular-nums">
+            {hideBalances ? '••••' : `+${formatMoney(todayStats.salesTotal, settings.currency, true)}`}
+          </strong>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>
+          Sorties :{' '}
+          <strong className="font-semibold text-rose-600 tabular-nums">
+            {hideBalances ? '••••' : `−${formatMoney(todayStats.outflowsTotal, settings.currency, true)}`}
+          </strong>
+        </span>
+      </div>
+
+      {visibleHistory.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFB] py-7 px-4 text-center">
+          <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-slate-400 flex items-center justify-center mx-auto mb-2.5">
+            <Clock className="w-5 h-5" />
+          </div>
+          <p className="text-sm font-semibold text-slate-700">
+            {historyScope === 'today'
+              ? 'Aucune opération aujourd’hui'
+              : 'Aucune opération enregistrée'}
+          </p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Vos ventes, dépenses et achats apparaîtront ici automatiquement.
+          </p>
+        </div>
+      ) : (
+        <div className="divide-y divide-slate-100 border-t border-slate-100">
+          {visibleHistory.map((tx) => (
+            <TransactionRow
+              key={tx.id}
+              transaction={tx}
+              currency={settings.currency}
+              compactTimeOnly
+              onSelect={setEditingTx}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
 
   return (
-    <div className="min-h-full flex flex-col bg-[#006B68]">
+    <div className="min-h-full flex flex-col pos-header-bg">
       {/* Toast confirmation */}
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-[#0E2B2E] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-[#0E2B2E] text-white px-4 py-2.5 text-xs font-semibold shadow-xl border border-white/10">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="whitespace-nowrap">{toast}</span>
         </div>
       )}
 
       {/* Teal Header Zone */}
-      <div className="px-4 pt-safe pb-4 lg:px-8 lg:pt-6">
+      <div className="px-4 pt-safe pb-3.5 lg:px-8 lg:pt-6 lg:pb-5">
         <div className="max-w-6xl mx-auto">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2.5">
             <ShopHeaderPill />
 
             {/* Quick shortcuts to Expenses & Merchandise Purchases */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => onNavigate('depenses')}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white px-3 py-2 text-xs font-semibold transition-colors min-h-[40px]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 hover:bg-white/22 active:scale-[0.97] text-white px-3 py-2 text-xs font-semibold transition-all min-h-[40px] whitespace-nowrap"
               >
-                <ReceiptText className="w-4 h-4" />
+                <ReceiptText className="w-4 h-4 shrink-0" />
                 <span>Dépenses</span>
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('achats')}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white px-3 py-2 text-xs font-semibold transition-colors min-h-[40px]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 hover:bg-white/22 active:scale-[0.97] text-white px-3 py-2 text-xs font-semibold transition-all min-h-[40px] whitespace-nowrap"
               >
-                <PackagePlus className="w-4 h-4" />
+                <PackagePlus className="w-4 h-4 shrink-0" />
                 <span>Achats</span>
               </button>
             </div>
           </div>
 
-          {/* Big Keypad Readout (Mobile & Tablet view integrated in header) */}
-          <div className="mt-5 lg:hidden flex items-end justify-between gap-3 px-1">
+          {/* Big Keypad Readout (Mobile & Tablet) */}
+          <div className="mt-4 lg:hidden flex items-end justify-between gap-3 px-0.5 min-h-[54px]">
             {expression ? (
               <button
                 type="button"
                 onClick={handleBackspace}
                 aria-label="Effacer le dernier chiffre"
-                className="w-11 h-11 rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25 active:scale-95 transition-all shrink-0 mb-1"
+                className="w-11 h-11 rounded-2xl border border-white/20 bg-white/12 text-white flex items-center justify-center hover:bg-white/22 active:scale-95 transition-all shrink-0 mb-0.5"
               >
                 <Delete className="w-5 h-5" />
               </button>
             ) : (
-              <div className="text-white/75 text-xs font-medium pb-1.5">
-                {settings.shopName} · Ventes du jour :{' '}
-                <span className="font-semibold text-white tabular-nums">
-                  {hideBalances ? '•••• F' : formatMoney(todayStats.total, settings.currency, true)}
-                </span>
+              <div className="pb-1 min-w-0">
+                <p className="text-[11px] font-medium text-white/75 truncate">
+                  {settings.shopName}
+                </p>
+                <p className="text-xs text-white/90 font-medium tabular-nums mt-0.5">
+                  Ventes du jour :{' '}
+                  <strong className="font-bold text-white">
+                    {hideBalances ? '•••• F' : formatMoney(todayStats.salesTotal, settings.currency, true)}
+                  </strong>
+                </p>
               </div>
             )}
 
             <div className="text-right min-w-0 flex-1">
+              {hasFormula && (
+                <p className="text-xs font-medium text-white/75 tabular-nums truncate mb-0.5">
+                  {displayStr}
+                </p>
+              )}
               <p
-                className={`text-white font-semibold tracking-tight tabular-nums break-all leading-tight ${
-                  displayStr.length > 14 ? 'text-2xl' : 'text-5xl'
+                className={`text-white font-bold tracking-tight tabular-nums leading-none ${
+                  (hasFormula ? formattedTotal : displayStr).length > 11
+                    ? 'text-3xl'
+                    : 'text-[44px]'
                 }`}
               >
-                {displayStr}
+                {hasFormula ? formatMoney(totalAmount, settings.currency, true) : displayStr}
               </p>
             </div>
           </div>
@@ -181,39 +328,64 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
       </div>
 
       {/* Main White Sheet */}
-      <div className="flex-1 bg-white rounded-t-[28px] lg:rounded-t-[32px] px-4 pt-5 pb-24 lg:px-8 lg:py-8 shadow-[0_-4px_24px_rgba(0,0,0,0.06)]">
-        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="flex-1 bg-white rounded-t-[28px] lg:rounded-t-[32px] px-4 pt-4 pb-24 lg:px-8 lg:py-8 shadow-[0_-8px_30px_rgba(0,40,40,0.14)]">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-start">
           {/* Left Column: POS Keypad */}
           <div className="lg:col-span-6 xl:col-span-5">
             {/* Desktop Display Banner inside card */}
-            <div className="hidden lg:flex items-center justify-between gap-4 rounded-2xl bg-[#006B68] text-white p-5 mb-4">
-              <div>
-                <p className="text-xs text-white/75 font-medium">Saisie caisse ({settings.shopName})</p>
-                <p className="text-xs text-white/75 mt-1">Tapez les montants et utilisez + pour additionner</p>
+            <div className="hidden lg:flex items-center justify-between gap-4 rounded-2xl pos-header-bg text-white p-5 mb-4 shadow-sm">
+              <div className="min-w-0">
+                <p className="text-xs text-white/80 font-medium">
+                  Saisie caisse · {settings.shopName}
+                </p>
+                <p className="text-xs text-white/70 mt-1">
+                  Utilisez + ou les raccourcis pour additionner
+                </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 shrink-0">
                 {expression && (
                   <button
                     type="button"
                     onClick={handleBackspace}
                     aria-label="Effacer le dernier chiffre"
-                    className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
+                    className="w-10 h-10 rounded-xl border border-white/20 bg-white/12 hover:bg-white/22 flex items-center justify-center transition-colors"
                   >
                     <Delete className="w-4 h-4" />
                   </button>
                 )}
-                <span className="text-3xl font-bold tabular-nums tracking-tight">{displayStr}</span>
+                <div className="text-right">
+                  {hasFormula && (
+                    <p className="text-[11px] text-white/75 tabular-nums mb-0.5">{displayStr}</p>
+                  )}
+                  <span className="text-3xl font-bold tabular-nums tracking-tight leading-none">
+                    {hasFormula ? formatMoney(totalAmount, settings.currency, true) : displayStr}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* 4x3 Keypad Grid matching Screenshot 3 */}
-            <div className="grid grid-cols-3 gap-3 sm:gap-3.5">
+            {/* Quick Mercerie Amount Shortcuts */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2.5 -mx-0.5 px-0.5">
+              {QUICK_AMOUNTS.map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => appendQuickAmount(val)}
+                  className="shrink-0 h-8 px-3 rounded-xl bg-[#F3F7F9] hover:bg-[#E6EFF3] active:scale-[0.97] border border-[#E2EAEF] text-[12px] font-semibold text-[#0E3A40] tabular-nums transition-all whitespace-nowrap"
+                >
+                  +{formatMoney(val, settings.currency, true)}
+                </button>
+              ))}
+            </div>
+
+            {/* 4x3 Tactile Keypad Grid */}
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                 <button
                   key={digit}
                   type="button"
                   onClick={() => appendDigit(digit)}
-                  className="h-16 sm:h-[72px] rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] text-[#0E3A40] text-2xl font-medium hover:bg-[#EAF1F6] active:scale-[0.97] transition-all flex items-center justify-center select-none"
+                  className="keypad-key h-[54px] sm:h-[64px] rounded-2xl text-[#0E2B2E] text-[22px] font-semibold tabular-nums flex items-center justify-center select-none"
                 >
                   {digit}
                 </button>
@@ -222,7 +394,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
               <button
                 type="button"
                 onClick={handleClear}
-                className="h-16 sm:h-[72px] rounded-2xl bg-[#CBE7E3] border border-[#B8DCD7] text-[#006B68] text-xl font-bold hover:bg-[#BCE0DB] active:scale-[0.97] transition-all flex items-center justify-center select-none"
+                className="keypad-key-accent h-[54px] sm:h-[64px] rounded-2xl text-[#005B58] text-lg font-bold tracking-tight flex items-center justify-center select-none"
               >
                 AC
               </button>
@@ -230,7 +402,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
               <button
                 type="button"
                 onClick={() => appendDigit('0')}
-                className="h-16 sm:h-[72px] rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] text-[#0E3A40] text-2xl font-medium hover:bg-[#EAF1F6] active:scale-[0.97] transition-all flex items-center justify-center select-none"
+                className="keypad-key h-[54px] sm:h-[64px] rounded-2xl text-[#0E2B2E] text-[22px] font-semibold tabular-nums flex items-center justify-center select-none"
               >
                 0
               </button>
@@ -239,17 +411,17 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
                 type="button"
                 onClick={appendPlus}
                 aria-label="Ajouter un montant"
-                className="h-16 sm:h-[72px] rounded-2xl bg-[#CBE7E3] border border-[#B8DCD7] text-[#006B68] text-3xl font-medium hover:bg-[#BCE0DB] active:scale-[0.97] transition-all flex items-center justify-center select-none"
+                className="keypad-key-accent h-[54px] sm:h-[64px] rounded-2xl text-[#005B58] text-3xl font-medium flex items-center justify-center select-none"
               >
                 +
               </button>
             </div>
 
             {/* Total Row */}
-            <div className="mt-5 flex items-center justify-between px-1">
-              <span className="text-xl font-medium text-[#0E2B2E]">Total :</span>
-              <span className="text-2xl font-bold text-[#0E2B2E] tabular-nums">
-                {formatMoney(totalAmount, settings.currency, true)}
+            <div className="mt-4 flex items-center justify-between px-1">
+              <span className="text-base font-semibold text-slate-600">Total à encaisser</span>
+              <span className="text-2xl font-bold text-[#0E2B2E] tabular-nums tracking-tight">
+                {formattedTotal}
               </span>
             </div>
 
@@ -258,26 +430,33 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
               type="button"
               onClick={openCheckout}
               disabled={totalAmount <= 0}
-              className={`mt-4 w-full h-14 rounded-full font-semibold text-base flex items-center justify-center gap-2 transition-all shadow-sm ${
+              className={`mt-3 w-full h-[54px] rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-all ${
                 totalAmount > 0
-                  ? 'bg-[#FF9500] hover:bg-[#E88600] text-white active:scale-[0.98] shadow-orange-500/20'
-                  : 'bg-[#FF9500]/55 text-white/90 cursor-not-allowed'
+                  ? 'cta-orange-active text-white cursor-pointer'
+                  : 'bg-[#FDEBD0] border border-[#F5D3A0] text-[#9A5B00] cursor-not-allowed'
               }`}
             >
               <span>Encaisser</span>
               <ArrowDown className="w-4 h-4" />
             </button>
+
+            {/* Mobile History directly beneath Encaisser */}
+            <div className="mt-6 pt-5 border-t border-slate-100 lg:hidden">
+              {renderHistoryBlock()}
+            </div>
           </div>
 
-          {/* Right Column (Desktop Dashboard Context + Mobile compact link) */}
-          <div className="hidden lg:block lg:col-span-6 xl:col-span-7 space-y-6">
+          {/* Right Column (Desktop Dashboard Context + History) */}
+          <div className="hidden lg:block lg:col-span-6 xl:col-span-7 space-y-5">
             <div className="grid grid-cols-3 gap-4">
               <div className="rounded-2xl border border-slate-200 bg-[#F8FAFB] p-4">
                 <p className="text-xs font-medium text-slate-500">Ventes du jour</p>
                 <p className="text-xl font-bold text-[#0E2B2E] tabular-nums mt-1">
-                  {hideBalances ? '••••' : formatMoney(todayStats.total, settings.currency)}
+                  {hideBalances ? '••••' : formatMoney(todayStats.salesTotal, settings.currency)}
                 </p>
-                <p className="text-xs text-slate-500 mt-1">{todayStats.count} encaissement(s)</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  {todayStats.salesCount} encaissement(s)
+                </p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-[#F8FAFB] p-4">
                 <p className="text-xs font-medium text-slate-500">Solde Espèces</p>
@@ -295,40 +474,8 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-              <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
-                <h2 className="text-sm font-bold text-[#0E2B2E]">Dernières ventes d’aujourd’hui</h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('transactions')}
-                  className="text-xs font-semibold text-[#006B68] hover:underline"
-                >
-                  Voir tout l’historique
-                </button>
-              </div>
-              {todayStats.recent.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  Aucune vente enregistrée aujourd’hui. Saisissez un montant sur le pavé numérique pour encaisser.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {todayStats.recent.map((tx) => (
-                    <div key={tx.id} className="flex items-center justify-between px-5 py-3">
-                      <div>
-                        <p className="text-sm font-semibold text-[#0E2B2E]">
-                          {tx.description || 'Vente mercerie'}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {formatDateTimeFr(tx.occurredAt)} · {tx.paymentMethodName}
-                        </p>
-                      </div>
-                      <span className="text-sm font-bold text-emerald-700 tabular-nums">
-                        +{formatMoney(tx.amount, settings.currency, true)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              {renderHistoryBlock()}
             </div>
           </div>
         </div>
@@ -341,6 +488,8 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
         onClose={() => setPaymentOpen(false)}
         onSuccess={handleSaleSuccess}
       />
+
+      <TransactionEditModal transaction={editingTx} onClose={() => setEditingTx(null)} />
     </div>
   );
 };

@@ -173,7 +173,7 @@ export const ParametresPage: React.FC = () => {
   const expenseCategories = categories.filter((c) => c.kind === 'expense');
 
   return (
-    <div className="min-h-full flex flex-col bg-[#006B68]">
+    <div className="min-h-full flex flex-col pos-header-bg">
       {toast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-[#0E2B2E] text-white px-4 py-2.5 text-xs font-semibold shadow-lg">
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />

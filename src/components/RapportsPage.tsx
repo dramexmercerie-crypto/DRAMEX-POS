@@ -73,7 +73,7 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
     hideBalances ? '•••• F' : formatMoney(val, settings.currency, compact);
 
   return (
-    <div className="min-h-full flex flex-col bg-[#006B68]">
+    <div className="min-h-full flex flex-col pos-header-bg">
       {/* Header */}
       <div className="px-4 pt-safe pb-5 lg:px-8 lg:pt-6">
         <div className="max-w-6xl mx-auto">
