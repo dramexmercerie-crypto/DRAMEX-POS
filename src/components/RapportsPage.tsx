@@ -1,11 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { PackagePlus, ReceiptText, TrendingUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  PackagePlus,
+  ReceiptText,
+  TrendingUp,
+  UserMinus,
+} from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { AppPage } from '../types';
 import {
   computePeriodReport,
   formatMoney,
   formatNumberFr,
+  formatQuantityFr,
   getMonthRange,
   getTodayStr,
   getWeekRange,
@@ -19,7 +27,7 @@ interface RapportsPageProps {
 type PeriodMode = 'today' | 'week' | 'month' | 'custom';
 
 export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
-  const { transactions, settings, balances, hideBalances } = usePos();
+  const { transactions, products, settings, balances, hideBalances } = usePos();
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [customStart, setCustomStart] = useState(getMonthRange().start);
   const [customEnd, setCustomEnd] = useState(getTodayStr());
@@ -57,14 +65,14 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
   }, [transactions, settings]);
 
   const report = useMemo(
-    () => computePeriodReport(transactions, settings, startDate, endDate),
-    [transactions, settings, startDate, endDate]
+    () => computePeriodReport(transactions, settings, startDate, endDate, products),
+    [transactions, settings, startDate, endDate, products]
   );
 
   const maxDailyValue = useMemo(() => {
     let max = 0;
     for (const pt of report.dailySeries) {
-      max = Math.max(max, pt.sales, pt.expenses);
+      max = Math.max(max, pt.sales, Math.max(0, pt.profit));
     }
     return max > 0 ? max : 1;
   }, [report.dailySeries]);
@@ -100,9 +108,9 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
           </div>
 
           <div className="mt-4">
-            <h1 className="text-xl font-bold text-white">Rapports et Statistiques</h1>
+            <h1 className="text-xl font-bold text-white">Rapports & Bénéfices</h1>
             <p className="text-xs text-white/80 mt-0.5">
-              Chiffre d’affaires, trésorerie et bénéfice estimé séparés clairement
+              CMV réel par produit, dépenses pro et retraits personnels séparés
             </p>
           </div>
         </div>
@@ -178,56 +186,63 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
             </div>
           </div>
 
-          {/* 2. Three Financial Pillars (CA vs Trésorerie vs Bénéfice) */}
+          {/* 2. Profit & Loss + Separate Treasury & Personal Withdrawals */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Profit & Loss Breakdown */}
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5">
-              <div className="flex items-center justify-between gap-2 mb-4">
-                <div className="flex items-center gap-2">
-                  <span className="w-8 h-8 rounded-xl bg-[#D1EAE7] text-[#006B68] flex items-center justify-center">
+              <div className="flex items-start justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-[#D1EAE7] text-[#006B68] flex items-center justify-center shrink-0">
                     <TrendingUp className="w-4 h-4" />
                   </span>
                   <div>
                     <h2 className="text-sm font-bold text-[#0E2B2E]">
-                      Résultat estimé sur la période
+                      Résultat sur la période
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Calculé selon le coût des marchandises vendues (CMV) et les charges
+                      {report.realCostSalesCount > 0 && report.manualSalesCount > 0
+                        ? `Coût réel pour ${report.realCostSalesCount} vente(s) produits · estimé (${settings.estimatedMarginPercent}%) pour ${report.manualSalesCount} vente(s) manuelles`
+                        : report.realCostSalesCount > 0
+                          ? `Calculé sur les coûts d’achat réels (${report.realCostSalesCount} vente(s))`
+                          : `Estimation à ${settings.estimatedMarginPercent}% de marge (ventes manuelles clavier)`}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onNavigate('parametres')}
-                  className="text-xs font-semibold text-[#006B68] hover:underline whitespace-nowrap"
+                  className="text-xs font-semibold text-[#006B68] hover:underline whitespace-nowrap shrink-0"
                 >
-                  Marge : {settings.estimatedMarginPercent}%
+                  Paramètres
                 </button>
               </div>
 
               <div className="divide-y divide-slate-100 text-sm">
                 <div className="py-2.5 flex items-center justify-between">
                   <span className="text-slate-600">
-                    Chiffre d’affaires (Ventes · {report.salesCount})
+                    Chiffre d’affaires ({report.salesCount} vente{report.salesCount > 1 ? 's' : ''})
                   </span>
                   <span className="font-bold text-[#0E2B2E] tabular-nums">
                     {moneyDisplay(report.totalSales)}
                   </span>
                 </div>
 
+                {report.totalDiscounts > 0 && (
+                  <div className="py-2 flex items-center justify-between text-xs text-slate-500">
+                    <span>Remises accordées (déjà déduites du CA)</span>
+                    <span className="tabular-nums">−{moneyDisplay(report.totalDiscounts)}</span>
+                  </div>
+                )}
+
                 <div className="py-2.5 flex items-center justify-between">
-                  <span className="text-slate-600">
-                    − Coût des marchandises vendues ({100 - settings.estimatedMarginPercent}%)
-                  </span>
+                  <span className="text-slate-600">− Coût des marchandises vendues (CMV)</span>
                   <span className="font-medium text-slate-700 tabular-nums">
                     −{moneyDisplay(report.estimatedCogs)}
                   </span>
                 </div>
 
                 <div className="py-2.5 flex items-center justify-between bg-[#F8FAFB] px-2 -mx-2 rounded-lg">
-                  <span className="font-semibold text-[#0E2B2E]">
-                    = Marge brute estimée ({settings.estimatedMarginPercent}%)
-                  </span>
+                  <span className="font-semibold text-[#0E2B2E]">= Marge brute</span>
                   <span className="font-bold text-[#006B68] tabular-nums">
                     {moneyDisplay(report.grossMargin)}
                   </span>
@@ -235,7 +250,7 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
 
                 <div className="py-2.5 flex items-center justify-between">
                   <span className="text-slate-600">
-                    − Dépenses / Charges ({report.expensesCount})
+                    − Dépenses professionnelles ({report.expensesCount})
                   </span>
                   <span className="font-medium text-red-600 tabular-nums">
                     −{moneyDisplay(report.totalExpenses)}
@@ -255,15 +270,21 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                   </span>
                 </div>
               </div>
+
+              {report.cancelledCount > 0 && (
+                <p className="mt-3 text-[11px] text-slate-500">
+                  {report.cancelledCount} vente(s) annulée(s) sur cette période (exclues des totaux).
+                </p>
+              )}
             </div>
 
-            {/* Cashflow & Stock Purchases */}
+            {/* Right Stack: Treasury + Separate Personal Withdrawals + Purchases */}
             <div className="lg:col-span-5 space-y-4">
               <div className="rounded-2xl border border-slate-200 bg-[#F8FAFB] p-5">
                 <h2 className="text-sm font-bold text-[#0E2B2E] mb-3">
                   Trésorerie disponible (actuelle)
                 </h2>
-                <div className="space-y-2.5 text-sm">
+                <div className="space-y-2 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-600">Solde Espèces</span>
                     <span className="font-bold text-[#006B68] tabular-nums">
@@ -271,13 +292,27 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-600">Solde Digital</span>
-                    <span className="font-bold text-[#0E2B2E] tabular-nums">
-                      {moneyDisplay(balances.digitalBalance)}
+                    <span className="text-slate-600">Solde Wave</span>
+                    <span className="font-bold text-sky-700 tabular-nums">
+                      {moneyDisplay(balances.waveBalance)}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">Solde Orange Money</span>
+                    <span className="font-bold text-orange-600 tabular-nums">
+                      {moneyDisplay(balances.orangeBalance)}
+                    </span>
+                  </div>
+                  {balances.otherDigitalBalance !== 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">Autre digital</span>
+                      <span className="font-bold text-[#0E2B2E] tabular-nums">
+                        {moneyDisplay(balances.otherDigitalBalance)}
+                      </span>
+                    </div>
+                  )}
                   <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                    <span className="font-semibold text-[#0E2B2E]">Trésorerie totale</span>
+                    <span className="font-semibold text-[#0E2B2E]">Total disponible</span>
                     <span className="text-base font-bold text-[#0E2B2E] tabular-nums">
                       {moneyDisplay(balances.totalBalance)}
                     </span>
@@ -285,43 +320,59 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-500">
-                      Achats de marchandises (Stock)
+              {/* Separate Owner Personal Withdrawals Card */}
+              <div className="rounded-2xl border border-purple-200 bg-purple-50/45 p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
+                    <UserMinus className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-purple-900">
+                      Retraits personnels ({report.withdrawalsCount})
                     </p>
-                    <p className="text-xl font-bold text-[#0E2B2E] tabular-nums mt-1">
-                      {moneyDisplay(report.totalPurchases)}
+                    <p className="text-[11px] text-purple-700/80">
+                      Hors charges · ne réduit pas le bénéfice
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('achats')}
-                    className="px-3 py-2 rounded-xl bg-[#F4F7FA] hover:bg-[#E8EFF5] text-xs font-semibold text-[#006B68]"
-                  >
-                    {report.purchasesCount} achat(s)
-                  </button>
                 </div>
-                <p className="text-xs text-slate-500 mt-2">
-                  Comptabilisés en réapprovisionnement de stock (séparés des dépenses d’exploitation).
+                <p className="text-base font-bold text-purple-800 tabular-nums shrink-0">
+                  {moneyDisplay(report.totalWithdrawals, true)}
                 </p>
+              </div>
+
+              {/* Stock Purchases Card */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500">
+                    Achats marchandises ({report.purchasesCount})
+                  </p>
+                  <p className="text-lg font-bold text-[#0E2B2E] tabular-nums mt-0.5">
+                    {moneyDisplay(report.totalPurchases)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('achats')}
+                  className="px-3 py-2 rounded-xl bg-[#F4F7FA] hover:bg-[#E8EFF5] text-xs font-semibold text-[#006B68] shrink-0"
+                >
+                  Approvisionner
+                </button>
               </div>
             </div>
           </div>
 
-          {/* 3. Sales Evolution Chart */}
+          {/* 3. Sales & Profit Evolution Chart */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h2 className="text-sm font-bold text-[#0E2B2E]">
-                Évolution des ventes et dépenses
+                Graphique des ventes et des bénéfices
               </h2>
               <div className="flex items-center gap-4 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-xs bg-[#006B68]" /> Ventes
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-xs bg-[#FF9500]" /> Dépenses
+                  <span className="w-3 h-3 rounded-xs bg-[#FF9500]" /> Bénéfice
                 </span>
               </div>
             </div>
@@ -338,12 +389,13 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                 >
                   {report.dailySeries.map((pt) => {
                     const salesH = Math.round((pt.sales / maxDailyValue) * 120);
-                    const expH = Math.round((pt.expenses / maxDailyValue) * 120);
+                    const profitPositive = Math.max(0, pt.profit);
+                    const profitH = Math.round((profitPositive / maxDailyValue) * 120);
                     return (
                       <div
                         key={pt.dateStr}
                         className="flex-1 flex flex-col items-center justify-end gap-1.5 min-w-[28px]"
-                        title={`${pt.label} · Ventes: ${formatNumberFr(pt.sales)} · Dépenses: ${formatNumberFr(pt.expenses)}`}
+                        title={`${pt.label} · Ventes : ${formatNumberFr(pt.sales)} · Bénéfice : ${formatNumberFr(pt.profit)}`}
                       >
                         <div className="w-full flex items-end justify-center gap-1 h-[124px]">
                           <div
@@ -352,7 +404,7 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                           />
                           <div
                             className="w-2.5 sm:w-3.5 rounded-t-md bg-[#FF9500] transition-all"
-                            style={{ height: `${pt.expenses > 0 ? Math.max(4, expH) : 0}px` }}
+                            style={{ height: `${profitPositive > 0 ? Math.max(4, profitH) : 0}px` }}
                           />
                         </div>
                         <span className="text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
@@ -366,7 +418,131 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
             )}
           </div>
 
-          {/* 4. Payment Channels & Expense Categories Breakdown */}
+          {/* 4. Top 10 Best-Selling & Most Profitable Products */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <Award className="w-4 h-4 text-[#006B68]" />
+                <h2 className="text-sm font-bold text-[#0E2B2E]">
+                  Top 10 produits les plus vendus
+                </h2>
+              </div>
+              {report.topSellingProducts.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4">
+                  Vendez des articles depuis Caisse → Produits pour voir le classement.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {report.topSellingProducts.map((p, idx) => (
+                    <div
+                      key={p.productId}
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-5 h-5 rounded-md bg-[#F4F7FA] text-[#005B58] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#0E2B2E] truncate">{p.name}</p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {formatQuantityFr(p.quantitySold)} {p.unit}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-bold text-[#0E2B2E] tabular-nums shrink-0">
+                        {moneyDisplay(p.revenue, true)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <TrendingUp className="w-4 h-4 text-emerald-700" />
+                <h2 className="text-sm font-bold text-[#0E2B2E]">
+                  Produits les plus rentables
+                </h2>
+              </div>
+              {report.mostProfitableProducts.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4">
+                  Les marges réelles par produit apparaîtront après vos ventes produits.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {report.mostProfitableProducts.map((p, idx) => (
+                    <div
+                      key={p.productId}
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-5 h-5 rounded-md bg-emerald-50 text-emerald-700 font-bold flex items-center justify-center shrink-0 tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#0E2B2E] truncate">{p.name}</p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            CA : {moneyDisplay(p.revenue, true)}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`font-bold tabular-nums shrink-0 ${
+                          p.profit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {p.profit >= 0 ? '+' : ''}
+                        {moneyDisplay(p.profit, true)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 5. Low Stock / Out of Stock Alerts */}
+          {report.lowStockProducts.length > 0 && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                  <h2 className="text-sm font-bold text-amber-950">
+                    Produits en rupture ou stock faible ({report.lowStockProducts.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('produits')}
+                  className="text-xs font-bold text-amber-900 hover:underline"
+                >
+                  Gérer le stock →
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {report.lowStockProducts.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-xl bg-white border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-semibold text-[#0E2B2E] truncate">{p.name}</span>
+                    <span
+                      className={`font-bold tabular-nums shrink-0 ${
+                        p.stockQuantity <= 0 ? 'text-rose-600' : 'text-amber-700'
+                      }`}
+                    >
+                      {p.stockQuantity <= 0
+                        ? 'Rupture'
+                        : `${formatQuantityFr(p.stockQuantity)} ${p.unit}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 6. Payment Channels & Expense Categories Breakdown */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-bold text-[#0E2B2E] mb-3">
@@ -377,7 +553,8 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
               ) : (
                 <div className="space-y-3">
                   {report.salesByPaymentMethod.map((item) => {
-                    const pct = report.totalSales > 0 ? Math.round((item.amount / report.totalSales) * 100) : 0;
+                    const pct =
+                      report.totalSales > 0 ? Math.round((item.amount / report.totalSales) * 100) : 0;
                     return (
                       <div key={item.name}>
                         <div className="flex justify-between text-xs font-semibold text-[#0E2B2E] mb-1">
@@ -403,7 +580,7 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-bold text-[#0E2B2E] mb-3">
-                Dépenses par catégorie
+                Dépenses pro par catégorie
               </h2>
               {report.expensesByCategory.length === 0 ? (
                 <p className="text-xs text-slate-500 py-4">Aucune dépense sur cette période.</p>

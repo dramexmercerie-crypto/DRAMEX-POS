@@ -2,7 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, CheckCircle2, PackagePlus } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { AppPage, TransactionRecord } from '../types';
-import { formatDateFr, formatMoney, formatNumberFr, getMonthRange, getTodayStr } from '../utils/finance';
+import {
+  formatDateFr,
+  formatMoney,
+  formatNumberFr,
+  formatQuantityFr,
+  getMonthRange,
+  getTodayStr,
+} from '../utils/finance';
 import { TransactionEditModal } from './Modals';
 import { ShopHeaderPill } from './ShopHeaderPill';
 
@@ -11,10 +18,14 @@ interface AchatsPageProps {
 }
 
 export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
-  const { paymentMethods, transactions, settings, addTransaction } = usePos();
+  const { paymentMethods, products, transactions, settings, addTransaction, addProduct } = usePos();
   const activeMethods = useMemo(() => paymentMethods.filter((m) => m.active), [paymentMethods]);
+  const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
 
+  const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [productName, setProductName] = useState('');
+  const [createInCatalog, setCreateInCatalog] = useState(false);
+  const [newSalePriceStr, setNewSalePriceStr] = useState('');
   const [quantityStr, setQuantityStr] = useState('1');
   const [unitPriceStr, setUnitPriceStr] = useState('');
   const [manualTotalStr, setManualTotalStr] = useState('');
@@ -26,15 +37,20 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
 
-  const qty = Math.max(1, Math.round(Number(quantityStr) || 0));
+  const selectedProduct = useMemo(
+    () => activeProducts.find((p) => p.id === selectedProductId) || null,
+    [activeProducts, selectedProductId]
+  );
+
+  const qty = Math.max(0.01, Number(quantityStr.replace(',', '.')) || 0);
   const unitPrice = Math.max(0, Math.round(Number(unitPriceStr) || 0));
   const computedTotal =
     manualTotalStr.trim() !== ''
       ? Math.max(0, Math.round(Number(manualTotalStr) || 0))
-      : qty * unitPrice;
+      : Math.round(qty * unitPrice);
 
   const purchasesList = useMemo(
-    () => transactions.filter((t) => t.type === 'purchase'),
+    () => transactions.filter((t) => t.type === 'purchase' && t.status !== 'cancelled'),
     [transactions]
   );
 
@@ -45,10 +61,25 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
       .reduce((sum, t) => sum + t.amount, 0);
   }, [purchasesList]);
 
+  const handleSelectCatalogProduct = (prodId: string) => {
+    setSelectedProductId(prodId);
+    setManualTotalStr('');
+    if (!prodId) return;
+    const prod = activeProducts.find((p) => p.id === prodId);
+    if (prod) {
+      setProductName(prod.name);
+      if (prod.purchasePrice > 0) {
+        setUnitPriceStr(String(prod.purchasePrice));
+      }
+      setCreateInCatalog(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!productName.trim()) {
-      setErrorMsg('Saisissez le nom du produit.');
+    const cleanName = selectedProduct ? selectedProduct.name : productName.trim();
+    if (!cleanName) {
+      setErrorMsg('Sélectionnez ou saisissez le nom du produit.');
       return;
     }
     if (computedTotal <= 0) {
@@ -56,7 +87,7 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
       return;
     }
     const effectiveUnit =
-      unitPrice > 0 ? unitPrice : Math.max(1, Math.round(computedTotal / Math.max(1, qty)));
+      unitPrice > 0 ? unitPrice : Math.max(1, Math.round(computedTotal / Math.max(0.01, qty)));
 
     const selectedPm =
       activeMethods.find((m) => m.id === paymentMethodId) || activeMethods[0];
@@ -64,6 +95,26 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
     setSaving(true);
     setErrorMsg(null);
     try {
+      let linkedProductId = selectedProduct?.id || '';
+      if (!linkedProductId && createInCatalog) {
+        const salePrice = Math.max(
+          effectiveUnit,
+          Math.round(Number(newSalePriceStr) || Math.round(effectiveUnit * 1.3))
+        );
+        const created = await addProduct({
+          name: cleanName,
+          category: 'Autres articles',
+          photoDataUrl: '',
+          stockQuantity: 0, // Will be incremented immediately by addTransaction below
+          unit: 'pièce',
+          purchasePrice: effectiveUnit,
+          salePrice,
+          lowStockThreshold: 5,
+          active: true,
+        });
+        linkedProductId = created.id;
+      }
+
       await addTransaction({
         type: 'purchase',
         amount: computedTotal,
@@ -71,22 +122,31 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
         paymentMethodName: selectedPm?.name || 'Espèces',
         paymentChannel: selectedPm?.channel || 'cash',
         transferDirection: 'none',
-        productName: productName.trim(),
+        productId: linkedProductId,
+        productName: cleanName,
         quantity: qty,
         unitPrice: effectiveUnit,
         supplier: supplier.trim(),
-        description: `${productName.trim()} (${qty} × ${formatNumberFr(effectiveUnit)} ${settings.currency})`,
+        description: `${cleanName} (${formatQuantityFr(qty)} × ${formatNumberFr(effectiveUnit)} ${settings.currency})`,
         dateStr,
         occurredAt: Date.now(),
       });
+
+      setSelectedProductId('');
       setProductName('');
+      setCreateInCatalog(false);
+      setNewSalePriceStr('');
       setQuantityStr('1');
       setUnitPriceStr('');
       setManualTotalStr('');
       setSupplier('');
       setDateStr(getTodayStr());
-      setToast(`Achat enregistré : ${formatMoney(computedTotal, settings.currency)}`);
-      setTimeout(() => setToast(null), 3000);
+      setToast(
+        linkedProductId
+          ? `Achat enregistré & stock mis à jour (+${formatQuantityFr(qty)})`
+          : `Achat enregistré : ${formatMoney(computedTotal, settings.currency)}`
+      );
+      setTimeout(() => setToast(null), 3200);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erreur lors de l'enregistrement.");
     } finally {
@@ -118,8 +178,11 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
               </button>
               <div>
                 <h1 className="text-lg font-bold text-white">Achats de marchandises</h1>
-                <p className="text-xs text-white/80">
-                  Stock acheté ce mois : <span className="font-semibold tabular-nums">{formatMoney(monthTotal, settings.currency)}</span>
+                <p className="text-xs text-white/80 tabular-nums">
+                  Stock acheté ce mois :{' '}
+                  <span className="font-semibold">
+                    {formatMoney(monthTotal, settings.currency)}
+                  </span>
                 </p>
               </div>
             </div>
@@ -142,34 +205,86 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
               </span>
               <div>
                 <h2 className="text-sm font-bold text-[#0E2B2E]">Nouvel achat de stock</h2>
-                <p className="text-xs text-slate-500">Enregistré séparément des dépenses courantes</p>
+                <p className="text-xs text-slate-500">
+                  Met automatiquement le stock & le coût d’achat à jour
+                </p>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Nom du produit
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={100}
-                value={productName}
-                onChange={(e) => setProductName(e.target.value)}
-                placeholder="Ex : Fil, Boutons, Fermeture, Tissu..."
-                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
-              />
-            </div>
+            {activeProducts.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Choisir dans le catalogue (recommandé)
+                </label>
+                <select
+                  value={selectedProductId}
+                  onChange={(e) => handleSelectCatalogProduct(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+                >
+                  <option value="">— Saisir un autre produit —</option>
+                  {activeProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (stock : {formatQuantityFr(p.stockQuantity)} {p.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {!selectedProduct && (
+              <div className="space-y-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Nom du produit
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={productName}
+                    onChange={(e) => setProductName(e.target.value)}
+                    placeholder="Ex : Fil noir, Boutons dorés, Fermeture..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createInCatalog}
+                    onChange={(e) => setCreateInCatalog(e.target.checked)}
+                    className="rounded border-slate-300 text-[#006B68] focus:ring-[#006B68]"
+                  />
+                  <span>Ajouter aussi ce produit au catalogue avec stock automatique</span>
+                </label>
+                {createInCatalog && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Prix de vente unitaire ({settings.currency})
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="1"
+                      value={newSalePriceStr}
+                      onChange={(e) => setNewSalePriceStr(e.target.value)}
+                      placeholder="Ex : 500"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Quantité achetée
+                  Quantité achetée{selectedProduct ? ` (${selectedProduct.unit})` : ''}
                 </label>
                 <input
                   type="number"
-                  inputMode="numeric"
-                  min="1"
+                  inputMode="decimal"
+                  step="any"
+                  min="0.01"
                   required
                   value={quantityStr}
                   onChange={(e) => {
@@ -200,6 +315,15 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
               </div>
             </div>
 
+            {selectedProduct && qty > 0 && (
+              <div className="rounded-xl bg-[#EAF5F3] border border-[#C3DFDB] px-3.5 py-2 text-xs text-[#005B58] tabular-nums">
+                Stock après achat :{' '}
+                <strong>
+                  {formatQuantityFr(selectedProduct.stockQuantity + qty)} {selectedProduct.unit}
+                </strong>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Prix d’achat total ({settings.currency})
@@ -208,7 +332,13 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
                 type="number"
                 inputMode="numeric"
                 min="1"
-                value={manualTotalStr !== '' ? manualTotalStr : computedTotal > 0 ? String(computedTotal) : ''}
+                value={
+                  manualTotalStr !== ''
+                    ? manualTotalStr
+                    : computedTotal > 0
+                      ? String(computedTotal)
+                      : ''
+                }
                 onChange={(e) => setManualTotalStr(e.target.value)}
                 placeholder="Calculé automatiquement"
                 className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-lg font-bold text-[#006B68] tabular-nums focus:outline-none focus:border-[#006B68]"
@@ -218,7 +348,7 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Payé par
+                  Mode de paiement
                 </label>
                 <select
                   value={paymentMethodId}
@@ -284,10 +414,10 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
               </h2>
               <button
                 type="button"
-                onClick={() => onNavigate('depenses')}
+                onClick={() => onNavigate('produits')}
                 className="text-xs font-semibold text-[#006B68] hover:underline"
               >
-                Aller aux Dépenses →
+                Voir le catalogue →
               </button>
             </div>
 
@@ -308,7 +438,8 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
                       <p className="text-sm font-semibold text-[#0E2B2E] truncate">
                         {tx.productName} ·{' '}
                         <span className="font-normal text-slate-600">
-                          {tx.quantity} × {formatMoney(tx.unitPrice, settings.currency, true)}
+                          {formatQuantityFr(tx.quantity)} ×{' '}
+                          {formatMoney(tx.unitPrice, settings.currency, true)}
                         </span>
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5 truncate">

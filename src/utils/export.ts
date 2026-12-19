@@ -2,13 +2,21 @@ import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ShopSettings, TransactionRecord } from '../types';
-import { Balances, formatDateFr, formatDateTimeFr, formatNumberFr, PeriodReport } from './finance';
+import {
+  Balances,
+  formatDateFr,
+  formatDateTimeFr,
+  formatNumberFr,
+  formatQuantityFr,
+  PeriodReport,
+} from './finance';
 
 const TYPE_LABELS: Record<TransactionRecord['type'], string> = {
   sale: 'Vente',
-  expense: 'Dépense',
-  purchase: 'Achat marchandise',
+  expense: 'Dépense pro',
+  purchase: 'Achat stock',
   transfer: 'Transfert interne',
+  withdrawal: 'Retrait perso',
 };
 
 export function exportReportToExcel(
@@ -27,58 +35,101 @@ export function exportReportToExcel(
     ['Devise', settings.currency],
     [],
     ['Indicateur', `Montant (${settings.currency})`],
-    ['Chiffre d’affaires (Ventes)', report.totalSales],
-    ['Ventes en espèces', report.cashSales],
-    ['Ventes numériques', report.digitalSales],
-    [`Coût estimé des marchandises vendues (${100 - settings.estimatedMarginPercent}%)`, report.estimatedCogs],
-    [`Marge brute estimée (${settings.estimatedMarginPercent}%)`, report.grossMargin],
-    ['Dépenses / Charges d’exploitation', report.totalExpenses],
+    ['Chiffre d’affaires (Ventes validées)', report.totalSales],
+    ['  dont Espèces', report.cashSales],
+    ['  dont Wave', report.waveSales],
+    ['  dont Orange Money', report.orangeSales],
+    ['  Remises accordées', report.totalDiscounts],
+    ['Coût des marchandises vendues (CMV réel + estimé)', report.estimatedCogs],
+    ['  dont CMV réel (ventes produits)', report.realCogs],
+    [`  dont CMV estimé (${report.manualSalesCount} ventes manuelles)`, report.manualEstimatedCogs],
+    ['Marge brute', report.grossMargin],
+    ['Dépenses professionnelles', report.totalExpenses],
     ['Bénéfice net estimé', report.estimatedNetProfit],
     [],
-    ['Achats de marchandises (Stock, hors charges)', report.totalPurchases],
+    ['Retraits personnels (hors bénéfice)', report.totalWithdrawals],
+    ['Achats de marchandises (Stock)', report.totalPurchases],
     ['Transferts internes (Espèces ↔ Digital)', report.totalTransfers],
+    ['Ventes annulées (nombre)', report.cancelledCount],
     [],
-    ['Trésorerie actuelle — Solde Espèces', balances.cashBalance],
-    ['Trésorerie actuelle — Solde Digital', balances.digitalBalance],
-    ['Trésorerie totale', balances.totalBalance],
+    ['Trésorerie actuelle — Espèces', balances.cashBalance],
+    ['Trésorerie actuelle — Wave', balances.waveBalance],
+    ['Trésorerie actuelle — Orange Money', balances.orangeBalance],
+    ['Trésorerie actuelle — Autre digital', balances.otherDigitalBalance],
+    ['Trésorerie totale disponible', balances.totalBalance],
   ];
 
   const txRows = periodTxs.map((tx) => ({
     Date: tx.dateStr,
-    Heure: new Date(tx.occurredAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+    Heure: new Date(tx.occurredAt).toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    Statut: tx.status === 'cancelled' ? 'Annulée' : 'Validée',
     Type: TYPE_LABELS[tx.type],
     'Montant (FCFA)': tx.amount,
+    Remise: tx.discount || 0,
+    'Coût réel (CMV)': tx.hasRealCost ? tx.costTotal || 0 : '',
     'Mode de paiement': tx.paymentMethodName,
     Canal: tx.paymentChannel === 'cash' ? 'Espèces' : 'Digital',
     'Catégorie / Produit': tx.type === 'purchase' ? tx.productName : tx.categoryName || '-',
     Quantité: tx.type === 'purchase' ? tx.quantity : '',
     'Prix unitaire': tx.type === 'purchase' ? tx.unitPrice : '',
     Fournisseur: tx.supplier || '',
-    Description: tx.description || tx.expression || '',
+    Description:
+      tx.status === 'cancelled' && tx.cancelReason
+        ? `${tx.description || ''} [Annulée : ${tx.cancelReason}]`.trim()
+        : tx.description || tx.expression || '',
   }));
 
   const wb = XLSX.utils.book_new();
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-  wsSummary['!cols'] = [{ wch: 46 }, { wch: 24 }];
+  wsSummary['!cols'] = [{ wch: 48 }, { wch: 24 }];
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Résumé');
+
+  if (report.topSellingProducts.length > 0) {
+    const topRows = report.topSellingProducts.map((p, idx) => ({
+      Rang: idx + 1,
+      Produit: p.name,
+      Unité: p.unit,
+      'Quantité vendue': p.quantitySold,
+      'Chiffre d’affaires': p.revenue,
+      'Coût d’achat': p.cost,
+      Bénéfice: p.profit,
+    }));
+    const wsTop = XLSX.utils.json_to_sheet(topRows);
+    wsTop['!cols'] = [
+      { wch: 6 },
+      { wch: 26 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 18 },
+      { wch: 14 },
+      { wch: 14 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsTop, 'Top Produits');
+  }
 
   const wsTx = XLSX.utils.json_to_sheet(
     txRows.length > 0
       ? txRows
-      : [{ Date: '-', Heure: '-', Type: 'Aucune opération sur cette période', 'Montant (FCFA)': 0 }]
+      : [{ Date: '-', Heure: '-', Statut: '-', Type: 'Aucune opération sur cette période', 'Montant (FCFA)': 0 }]
   );
   wsTx['!cols'] = [
     { wch: 12 },
     { wch: 8 },
-    { wch: 18 },
+    { wch: 10 },
     { wch: 16 },
-    { wch: 22 },
+    { wch: 15 },
+    { wch: 10 },
+    { wch: 15 },
+    { wch: 20 },
     { wch: 10 },
     { wch: 22 },
     { wch: 10 },
-    { wch: 14 },
+    { wch: 12 },
     { wch: 18 },
-    { wch: 30 },
+    { wch: 32 },
   ];
   XLSX.utils.book_append_sheet(wb, wsTx, 'Opérations');
 
@@ -119,46 +170,72 @@ export function exportReportToPDF(
     startY: 44,
     head: [['Indicateur', `Montant (${ccy})`]],
     body: [
-      ['Chiffre d’affaires (Ventes)', formatNumberFr(report.totalSales)],
-      ['  dont Ventes en espèces', formatNumberFr(report.cashSales)],
-      ['  dont Ventes numériques', formatNumberFr(report.digitalSales)],
-      [`Coût des marchandises vendues (${100 - settings.estimatedMarginPercent}%)`, formatNumberFr(report.estimatedCogs)],
-      [`Marge brute estimée (${settings.estimatedMarginPercent}%)`, formatNumberFr(report.grossMargin)],
-      ['Dépenses / Charges d’exploitation', formatNumberFr(report.totalExpenses)],
+      ['Chiffre d’affaires (Ventes validées)', formatNumberFr(report.totalSales)],
+      ['  dont Espèces / Wave / Orange', `${formatNumberFr(report.cashSales)} / ${formatNumberFr(report.waveSales)} / ${formatNumberFr(report.orangeSales)}`],
+      ['Coût des marchandises vendues (CMV)', formatNumberFr(report.estimatedCogs)],
+      ['Marge brute', formatNumberFr(report.grossMargin)],
+      ['Dépenses professionnelles', formatNumberFr(report.totalExpenses)],
       ['Bénéfice net estimé', formatNumberFr(report.estimatedNetProfit)],
+      ['Retraits personnels (hors bénéfice)', formatNumberFr(report.totalWithdrawals)],
       ['Achats de marchandises (Stock)', formatNumberFr(report.totalPurchases)],
-      ['Solde actuel Espèces', formatNumberFr(balances.cashBalance)],
-      ['Solde actuel Digital', formatNumberFr(balances.digitalBalance)],
-      ['Trésorerie totale actuelle', formatNumberFr(balances.totalBalance)],
+      ['Trésorerie — Espèces', formatNumberFr(balances.cashBalance)],
+      ['Trésorerie — Wave', formatNumberFr(balances.waveBalance)],
+      ['Trésorerie — Orange Money', formatNumberFr(balances.orangeBalance)],
+      ['Trésorerie totale disponible', formatNumberFr(balances.totalBalance)],
     ],
     theme: 'grid',
     headStyles: { fillColor: [0, 107, 104], textColor: 255 },
-    styles: { fontSize: 9.5, cellPadding: 2.5 },
+    styles: { fontSize: 9, cellPadding: 2.2 },
     columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } },
   });
 
-  const nextY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 130;
-  doc.setFontSize(12);
-  doc.text(`Détail des opérations (${periodTxs.length})`, 14, nextY + 10);
+  let nextY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 128;
+
+  if (report.topSellingProducts.length > 0) {
+    doc.setFontSize(11);
+    doc.text('Top produits vendus', 14, nextY + 9);
+    autoTable(doc, {
+      startY: nextY + 12,
+      head: [['Produit', 'Qté', `CA (${ccy})`, `Bénéfice (${ccy})`]],
+      body: report.topSellingProducts.map((p) => [
+        p.name,
+        `${formatQuantityFr(p.quantitySold)} ${p.unit}`,
+        formatNumberFr(p.revenue),
+        formatNumberFr(p.profit),
+      ]),
+      theme: 'striped',
+      headStyles: { fillColor: [0, 107, 104], textColor: 255 },
+      styles: { fontSize: 8.5, cellPadding: 2 },
+      columnStyles: {
+        1: { halign: 'right' },
+        2: { halign: 'right' },
+        3: { halign: 'right', fontStyle: 'bold' },
+      },
+    });
+    nextY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? nextY + 40;
+  }
+
+  doc.setFontSize(11);
+  doc.text(`Détail des opérations (${periodTxs.length})`, 14, nextY + 9);
 
   autoTable(doc, {
-    startY: nextY + 14,
+    startY: nextY + 12,
     head: [['Date / Heure', 'Type', 'Mode', 'Détails', `Montant (${ccy})`]],
     body:
       periodTxs.length > 0
         ? periodTxs.slice(0, 120).map((tx) => [
             formatDateTimeFr(tx.occurredAt),
-            TYPE_LABELS[tx.type],
+            tx.status === 'cancelled' ? `${TYPE_LABELS[tx.type]} (Annulée)` : TYPE_LABELS[tx.type],
             tx.paymentMethodName,
             tx.type === 'purchase'
-              ? `${tx.productName} (${tx.quantity} × ${formatNumberFr(tx.unitPrice)})`
+              ? `${tx.productName} (${formatQuantityFr(tx.quantity)} × ${formatNumberFr(tx.unitPrice)})`
               : tx.description || tx.categoryName || tx.expression || '-',
             formatNumberFr(tx.amount),
           ])
         : [['-', '-', '-', 'Aucune opération sur cette période', '0']],
     theme: 'striped',
     headStyles: { fillColor: [0, 107, 104], textColor: 255 },
-    styles: { fontSize: 8.5, cellPadding: 2 },
+    styles: { fontSize: 8, cellPadding: 1.8 },
     columnStyles: { 4: { halign: 'right', fontStyle: 'bold' } },
   });
 

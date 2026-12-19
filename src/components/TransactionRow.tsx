@@ -3,16 +3,19 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Ban,
   Package,
+  UserMinus,
 } from 'lucide-react';
 import { TransactionRecord, TransactionType } from '../types';
-import { formatDateTimeFr, formatMoney, getTodayStr } from '../utils/finance';
+import { formatDateTimeFr, formatMoney, formatQuantityFr, getTodayStr } from '../utils/finance';
 
 export const TRANSACTION_TYPE_LABEL: Record<TransactionType, string> = {
   sale: 'Vente',
   expense: 'Dépense',
   purchase: 'Achat stock',
   transfer: 'Transfert',
+  withdrawal: 'Retrait perso',
 };
 
 interface TransactionRowProps {
@@ -31,15 +34,27 @@ export const TransactionRow: React.FC<TransactionRowProps> = ({
   const isSale = tx.type === 'sale';
   const isTransfer = tx.type === 'transfer';
   const isPurchase = tx.type === 'purchase';
+  const isWithdrawal = tx.type === 'withdrawal';
+  const isCancelled = tx.status === 'cancelled';
   const isToday = tx.dateStr === getTodayStr();
 
+  const itemsSummary =
+    isSale && Array.isArray(tx.items) && tx.items.length > 0
+      ? tx.items
+          .slice(0, 2)
+          .map((it) => `${formatQuantityFr(it.quantity)}× ${it.name}`)
+          .join(', ') + (tx.items.length > 2 ? ` +${tx.items.length - 2}` : '')
+      : '';
+
   const primaryTitle = isPurchase
-    ? `${tx.productName} (${tx.quantity} × ${formatMoney(tx.unitPrice, currency, true)})`
+    ? `${tx.productName} (${formatQuantityFr(tx.quantity)} × ${formatMoney(tx.unitPrice, currency, true)})`
     : tx.type === 'expense'
       ? `${tx.categoryName || 'Dépense'}${
           tx.description && tx.description !== tx.categoryName ? ` · ${tx.description}` : ''
         }`
-      : tx.description || TRANSACTION_TYPE_LABEL[tx.type];
+      : isWithdrawal
+        ? tx.description || 'Retrait personnel'
+        : tx.description || itemsSummary || TRANSACTION_TYPE_LABEL[tx.type];
 
   const timeText =
     compactTimeOnly && isToday
@@ -55,19 +70,27 @@ export const TransactionRow: React.FC<TransactionRowProps> = ({
       : `Espèces → ${tx.paymentMethodName}`
     : tx.paymentMethodName;
 
-  const iconContainerClass = isSale
-    ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-    : isTransfer
-      ? 'bg-teal-50 text-[#006B68] border-teal-100'
-      : isPurchase
-        ? 'bg-slate-100 text-slate-700 border-slate-200'
-        : 'bg-rose-50 text-rose-600 border-rose-100';
+  const iconContainerClass = isCancelled
+    ? 'bg-slate-100 text-slate-400 border-slate-200'
+    : isSale
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
+      : isTransfer
+        ? 'bg-teal-50 text-[#006B68] border-teal-100'
+        : isWithdrawal
+          ? 'bg-purple-50 text-purple-700 border-purple-100'
+          : isPurchase
+            ? 'bg-slate-100 text-slate-700 border-slate-200'
+            : 'bg-rose-50 text-rose-600 border-rose-100';
 
-  const amountClass = isSale
-    ? 'text-emerald-700'
-    : isTransfer
-      ? 'text-[#006B68]'
-      : 'text-rose-600';
+  const amountClass = isCancelled
+    ? 'text-slate-400 line-through'
+    : isSale
+      ? 'text-emerald-700'
+      : isTransfer
+        ? 'text-[#006B68]'
+        : isWithdrawal
+          ? 'text-purple-700'
+          : 'text-rose-600';
 
   return (
     <button
@@ -79,18 +102,32 @@ export const TransactionRow: React.FC<TransactionRowProps> = ({
         <span
           className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${iconContainerClass}`}
         >
-          {isSale && <ArrowDownLeft className="w-[18px] h-[18px]" />}
-          {tx.type === 'expense' && <ArrowUpRight className="w-[18px] h-[18px]" />}
-          {isPurchase && <Package className="w-[18px] h-[18px]" />}
-          {isTransfer && <ArrowLeftRight className="w-[18px] h-[18px]" />}
+          {isCancelled ? (
+            <Ban className="w-[18px] h-[18px]" />
+          ) : (
+            <>
+              {isSale && <ArrowDownLeft className="w-[18px] h-[18px]" />}
+              {tx.type === 'expense' && <ArrowUpRight className="w-[18px] h-[18px]" />}
+              {isWithdrawal && <UserMinus className="w-[18px] h-[18px]" />}
+              {isPurchase && <Package className="w-[18px] h-[18px]" />}
+              {isTransfer && <ArrowLeftRight className="w-[18px] h-[18px]" />}
+            </>
+          )}
         </span>
 
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-[#0E2B2E] truncate leading-snug">
+          <p
+            className={`text-sm font-semibold truncate leading-snug ${
+              isCancelled ? 'text-slate-500 line-through' : 'text-[#0E2B2E]'
+            }`}
+          >
             {primaryTitle}
           </p>
           <p className="text-xs text-slate-500 mt-0.5 truncate">
-            {timeText} · {TRANSACTION_TYPE_LABEL[tx.type]} · {methodText}
+            {timeText} · {isCancelled ? 'Annulée' : TRANSACTION_TYPE_LABEL[tx.type]} · {methodText}
+            {!isCancelled && tx.discount && tx.discount > 0
+              ? ` · Rem. −${formatMoney(tx.discount, currency, true)}`
+              : ''}
           </p>
         </div>
       </div>

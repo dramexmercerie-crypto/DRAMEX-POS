@@ -5,8 +5,10 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Lock,
   LogOut,
   Plus,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -29,6 +31,7 @@ export const ParametresPage: React.FC = () => {
     storageMode,
     settings,
     transactions,
+    products,
     categories,
     paymentMethods,
     balances,
@@ -37,6 +40,9 @@ export const ParametresPage: React.FC = () => {
     logout,
     syncLocalToCloud,
     updateShopSettings,
+    setPin,
+    disablePin,
+    lockApp,
     addCategory,
     deleteCategory,
     addPaymentMethod,
@@ -50,7 +56,13 @@ export const ParametresPage: React.FC = () => {
   const [currency, setCurrency] = useState(settings.currency);
   const [marginPct, setMarginPct] = useState(String(settings.estimatedMarginPercent));
   const [openCash, setOpenCash] = useState(String(settings.openingCashBalance));
+  const [openWave, setOpenWave] = useState(String(settings.openingWaveBalance ?? 0));
+  const [openOrange, setOpenOrange] = useState(String(settings.openingOrangeBalance ?? 0));
   const [openDigital, setOpenDigital] = useState(String(settings.openingDigitalBalance));
+
+  const [pinInput, setPinInput] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
 
   const [newCatName, setNewCatName] = useState('');
   const [newPmName, setNewPmName] = useState('');
@@ -67,6 +79,8 @@ export const ParametresPage: React.FC = () => {
     setCurrency(settings.currency);
     setMarginPct(String(settings.estimatedMarginPercent));
     setOpenCash(String(settings.openingCashBalance));
+    setOpenWave(String(settings.openingWaveBalance ?? 0));
+    setOpenOrange(String(settings.openingOrangeBalance ?? 0));
     setOpenDigital(String(settings.openingDigitalBalance));
   }, [settings]);
 
@@ -81,10 +95,12 @@ export const ParametresPage: React.FC = () => {
     setErrorMsg(null);
     try {
       await updateShopSettings({
-        shopName: shopName.trim() || 'Ma Mercerie',
+        shopName: shopName.trim() || 'Dramex Mercerie',
         currency: currency.trim() || 'FCFA',
         estimatedMarginPercent: Math.max(0, Math.min(95, Number(marginPct) || 30)),
         openingCashBalance: Math.max(0, Math.round(Number(openCash) || 0)),
+        openingWaveBalance: Math.max(0, Math.round(Number(openWave) || 0)),
+        openingOrangeBalance: Math.max(0, Math.round(Number(openOrange) || 0)),
         openingDigitalBalance: Math.max(0, Math.round(Number(openDigital) || 0)),
       });
       showToast('Paramètres enregistrés');
@@ -92,6 +108,43 @@ export const ParametresPage: React.FC = () => {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = pinInput.replace(/\D/g, '');
+    if (clean.length < 4 || clean.length > 6) {
+      setErrorMsg('Le code PIN doit contenir entre 4 et 6 chiffres.');
+      return;
+    }
+    if (clean !== pinConfirm.replace(/\D/g, '')) {
+      setErrorMsg('Les deux codes PIN ne correspondent pas.');
+      return;
+    }
+    setSavingPin(true);
+    setErrorMsg(null);
+    try {
+      await setPin(clean);
+      setPinInput('');
+      setPinConfirm('');
+      showToast('Code PIN activé');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Impossible d'enregistrer le code PIN.");
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
+  const handleDisablePin = async () => {
+    setSavingPin(true);
+    try {
+      await disablePin();
+      showToast('Code PIN désactivé');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la désactivation.');
+    } finally {
+      setSavingPin(false);
     }
   };
 
@@ -121,7 +174,7 @@ export const ParametresPage: React.FC = () => {
 
   const handleExportExcel = async () => {
     const { start, end } = getExportDates();
-    const report = computePeriodReport(transactions, settings, start, end);
+    const report = computePeriodReport(transactions, settings, start, end, products);
     const { exportReportToExcel } = await import('../utils/export');
     exportReportToExcel(settings, report, balances, transactions);
     showToast('Fichier Excel généré');
@@ -129,7 +182,7 @@ export const ParametresPage: React.FC = () => {
 
   const handleExportPDF = async () => {
     const { start, end } = getExportDates();
-    const report = computePeriodReport(transactions, settings, start, end);
+    const report = computePeriodReport(transactions, settings, start, end, products);
     const { exportReportToPDF } = await import('../utils/export');
     exportReportToPDF(settings, report, balances, transactions);
     showToast('Fichier PDF généré');
@@ -153,7 +206,7 @@ export const ParametresPage: React.FC = () => {
     try {
       const text = await file.text();
       const count = await importBackupJson(text);
-      showToast(`${count} opération(s) importée(s)`);
+      showToast(`${count} élément(s) importé(s)`);
     } catch {
       setErrorMsg('Fichier de sauvegarde invalide.');
     } finally {
@@ -164,7 +217,7 @@ export const ParametresPage: React.FC = () => {
   const handleSyncLocal = async () => {
     try {
       const count = await syncLocalToCloud();
-      showToast(`${count} opération(s) locales synchronisée(s)`);
+      showToast(`${count} élément(s) locaux synchronisé(s)`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Échec de synchronisation.');
     }
@@ -195,14 +248,14 @@ export const ParametresPage: React.FC = () => {
       {/* White Sheet */}
       <div className="flex-1 bg-white rounded-t-[28px] lg:rounded-t-[32px] px-4 pt-6 pb-24 lg:px-8 lg:py-8">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Shop Info & Exports */}
+          {/* Left Column: Shop Info, PIN & Exports */}
           <div className="lg:col-span-6 space-y-6">
             {/* Shop Config */}
             <form
               onSubmit={(e) => void handleSaveShop(e)}
               className="rounded-2xl border border-slate-200 bg-[#F8FAFB] p-5 space-y-4"
             >
-              <h2 className="text-sm font-bold text-[#0E2B2E]">Informations de la mercerie</h2>
+              <h2 className="text-sm font-bold text-[#0E2B2E]">Informations & fonds initiaux</h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -235,7 +288,7 @@ export const ParametresPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Marge brute moyenne estimée (% pour calcul du bénéfice)
+                  Marge estimée par défaut (%) — pour les ventes manuelles au clavier
                 </label>
                 <input
                   type="number"
@@ -246,7 +299,7 @@ export const ParametresPage: React.FC = () => {
                   className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm tabular-nums text-[#0E2B2E]"
                 />
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Exemple : 30% signifie que sur 10 000 FCFA de vente, le coût des articles vendus est estimé à 7 000 FCFA.
+                  Les ventes réalisées avec des produits du catalogue utilisent automatiquement le coût d’achat réel.
                 </p>
               </div>
 
@@ -265,7 +318,31 @@ export const ParametresPage: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Fond initial Digital
+                    Fond initial Wave
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={openWave}
+                    onChange={(e) => setOpenWave(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Fond initial Orange Money
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={openOrange}
+                    onChange={(e) => setOpenOrange(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Autre digital initial
                   </label>
                   <input
                     type="number"
@@ -292,6 +369,77 @@ export const ParametresPage: React.FC = () => {
               </button>
             </form>
 
+            {/* PIN Security Protection */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#D1EAE7] text-[#006B68] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-bold text-[#0E2B2E]">Protection par code PIN</h2>
+                    <p className="text-xs text-slate-500">
+                      {settings.pinEnabled
+                        ? 'Activée · Votre code PIN est chiffré'
+                        : 'Protégez l’ouverture de votre caisse'}
+                    </p>
+                  </div>
+                </div>
+                {settings.pinEnabled && (
+                  <button
+                    type="button"
+                    onClick={lockApp}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#006B68] text-white px-3 py-1.5 text-xs font-semibold shrink-0"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Verrouiller
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={(e) => void handleSavePin(e)} className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder={settings.pinEnabled ? 'Nouveau PIN (4-6)' : 'Code PIN (4-6)'}
+                    className="rounded-xl border border-slate-200 bg-[#F7F9FA] px-3.5 py-2.5 text-sm font-bold tracking-widest tabular-nums focus:outline-none focus:border-[#006B68]"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={pinConfirm}
+                    onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Confirmer"
+                    className="rounded-xl border border-slate-200 bg-[#F7F9FA] px-3.5 py-2.5 text-sm font-bold tracking-widest tabular-nums focus:outline-none focus:border-[#006B68]"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingPin}
+                    className="flex-1 py-2.5 rounded-xl bg-[#006B68] hover:bg-[#005855] text-white text-xs font-bold disabled:opacity-60"
+                  >
+                    {settings.pinEnabled ? 'Modifier le code PIN' : 'Activer le code PIN'}
+                  </button>
+                  {settings.pinEnabled && (
+                    <button
+                      type="button"
+                      disabled={savingPin}
+                      onClick={() => void handleDisablePin()}
+                      className="px-4 py-2.5 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold"
+                    >
+                      Désactiver
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
             {/* Export Excel & PDF */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
               <div>
@@ -299,7 +447,7 @@ export const ParametresPage: React.FC = () => {
                   Exportation des rapports (Excel & PDF)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Téléchargez vos ventes, dépenses, achats et bénéfice estimé
+                  Inclut CMV réel, retraits personnels, trésorerie détaillée et Top produits
                 </p>
               </div>
 
@@ -346,7 +494,10 @@ export const ParametresPage: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
 
+          {/* Right Column: Cloud Backup, Categories & Payment Methods */}
+          <div className="lg:col-span-6 space-y-6">
             {/* Cloud Sync, Backup & PWA Install */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
               <h2 className="text-sm font-bold text-[#0E2B2E]">
@@ -396,7 +547,7 @@ export const ParametresPage: React.FC = () => {
                   onClick={() => void handleSyncLocal()}
                   className="w-full py-2.5 rounded-xl bg-[#FF9500] text-white text-xs font-semibold hover:bg-[#E88600]"
                 >
-                  Importer {localBackupCount} opération(s) locales vers mon compte Google
+                  Importer {localBackupCount} élément(s) locaux vers mon compte Google
                 </button>
               )}
 
@@ -428,10 +579,7 @@ export const ParametresPage: React.FC = () => {
 
               <PWAInstallButton />
             </div>
-          </div>
 
-          {/* Right Column: Categories & Payment Methods */}
-          <div className="lg:col-span-6 space-y-6">
             {/* Categories Management */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
               <h2 className="text-sm font-bold text-[#0E2B2E]">Catégories de dépenses</h2>

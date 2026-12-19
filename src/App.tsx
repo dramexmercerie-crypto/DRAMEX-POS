@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   BarChart3,
   ListOrdered,
+  Package,
   PackagePlus,
   ReceiptText,
   Settings,
@@ -15,6 +16,8 @@ import { CaissePage } from './components/CaissePage';
 import { DepensesPage } from './components/DepensesPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ParametresPage } from './components/ParametresPage';
+import { PinLockScreen } from './components/PinLockScreen';
+import { ProduitsPage } from './components/ProduitsPage';
 import { RapportsPage } from './components/RapportsPage';
 import { TransactionsPage } from './components/TransactionsPage';
 import { PosProvider, usePos } from './context/PosContext';
@@ -22,7 +25,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { AppPage } from './types';
 
 function AppShell() {
-  const { authReady, storageMode, settings } = usePos();
+  const { authReady, storageMode, settings, isPinLocked } = usePos();
   const isOnline = useOnlineStatus();
   const [activePage, setActivePage] = useState<AppPage>('caisse');
 
@@ -40,15 +43,17 @@ function AppShell() {
 
   const bottomTabs: { id: AppPage; label: string; icon: React.ReactNode }[] = [
     { id: 'caisse', label: 'Caisse', icon: <ShoppingCart className="w-5 h-5" /> },
-    { id: 'transactions', label: 'Transactions', icon: <ListOrdered className="w-5 h-5" /> },
+    { id: 'produits', label: 'Produits', icon: <Package className="w-5 h-5" /> },
+    { id: 'transactions', label: 'Journal', icon: <ListOrdered className="w-5 h-5" /> },
     { id: 'rapports', label: 'Rapports', icon: <BarChart3 className="w-5 h-5" /> },
-    { id: 'parametres', label: 'Paramètres', icon: <Settings className="w-5 h-5" /> },
+    { id: 'parametres', label: 'Réglages', icon: <Settings className="w-5 h-5" /> },
   ];
 
   const desktopNavItems: { id: AppPage; label: string; icon: React.ReactNode }[] = [
     { id: 'caisse', label: 'Caisse', icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'produits', label: 'Produits', icon: <Package className="w-4 h-4" /> },
     { id: 'transactions', label: 'Transactions', icon: <ListOrdered className="w-4 h-4" /> },
-    { id: 'depenses', label: 'Dépenses', icon: <ReceiptText className="w-4 h-4" /> },
+    { id: 'depenses', label: 'Dépenses & Retraits', icon: <ReceiptText className="w-4 h-4" /> },
     { id: 'achats', label: 'Achats stock', icon: <PackagePlus className="w-4 h-4" /> },
     { id: 'rapports', label: 'Rapports', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'parametres', label: 'Paramètres', icon: <Settings className="w-4 h-4" /> },
@@ -63,6 +68,8 @@ function AppShell() {
 
   return (
     <div className="min-h-screen flex bg-[#F4F7F8]">
+      {isPinLocked && <PinLockScreen />}
+
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200/80 z-30">
         <div className="px-5 py-5 border-b border-slate-100 flex items-center gap-3">
@@ -115,6 +122,7 @@ function AppShell() {
 
         <div className="flex-1 flex flex-col">
           {activePage === 'caisse' && <CaissePage onNavigate={setActivePage} />}
+          {activePage === 'produits' && <ProduitsPage onNavigate={setActivePage} />}
           {activePage === 'transactions' && <TransactionsPage onNavigate={setActivePage} />}
           {activePage === 'depenses' && <DepensesPage onNavigate={setActivePage} />}
           {activePage === 'achats' && <AchatsPage onNavigate={setActivePage} />}
@@ -123,12 +131,12 @@ function AppShell() {
         </div>
       </main>
 
-      {/* Mobile Bottom 4-Tab Bar */}
+      {/* Mobile Bottom 5-Tab Bar */}
       <nav
         aria-label="Navigation principale"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(14,43,46,0.05)] pb-safe"
       >
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           {bottomTabs.map((tab) => {
             const active = isBottomTabActive(tab.id);
             return (
@@ -141,12 +149,12 @@ function AppShell() {
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-[3px] rounded-b-full bg-[#006B68]" />
+                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-[#006B68]" />
                 )}
                 <span className={active ? 'scale-105 transition-transform' : ''}>
                   {tab.icon}
                 </span>
-                <span className={`text-[11px] whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
+                <span className={`text-[10px] whitespace-nowrap ${active ? 'font-bold' : 'font-medium'}`}>
                   {tab.label}
                 </span>
               </button>

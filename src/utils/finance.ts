@@ -1,8 +1,16 @@
-import { FIELD_LIMITS, ShopSettings, TransactionRecord } from '../types';
+import { FIELD_LIMITS, ProductItem, ShopSettings, TransactionRecord } from '../types';
+
+export type WalletKey = 'cash' | 'wave' | 'orange_money' | 'other_digital';
 
 export function formatNumberFr(value: number): string {
   const rounded = Math.round(value);
   return rounded.toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ');
+}
+
+export function formatQuantityFr(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.round(value * 100) / 100;
+  return rounded.toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\u202f|\u00a0/g, ' ');
 }
 
 export function formatMoney(amount: number, currency = 'FCFA', compact = false): string {
@@ -63,6 +71,25 @@ export function formatDateFr(dateStr: string): string {
   });
 }
 
+export function resolveWalletKey(
+  paymentMethodId?: string,
+  paymentMethodName?: string,
+  paymentChannel?: 'cash' | 'digital'
+): WalletKey {
+  const id = (paymentMethodId || '').toLowerCase();
+  const name = (paymentMethodName || '').toLowerCase();
+  if (id === 'cash' || (paymentChannel === 'cash' && id !== 'wave' && id !== 'orange_money')) {
+    return 'cash';
+  }
+  if (id === 'wave' || name.includes('wave')) {
+    return 'wave';
+  }
+  if (id === 'orange_money' || name.includes('orange')) {
+    return 'orange_money';
+  }
+  return 'other_digital';
+}
+
 /**
  * Safely evaluates an expression containing + and × (e.g. "200×3+500") without using eval.
  */
@@ -119,6 +146,9 @@ export function formatKeypadDisplay(expr: string): string {
 
 export interface Balances {
   cashBalance: number;
+  waveBalance: number;
+  orangeBalance: number;
+  otherDigitalBalance: number;
   digitalBalance: number;
   totalBalance: number;
 }
@@ -128,36 +158,53 @@ export function computeBalances(
   settings: ShopSettings
 ): Balances {
   let cash = settings.openingCashBalance || 0;
-  let digital = settings.openingDigitalBalance || 0;
+  let wave = settings.openingWaveBalance || 0;
+  let orange = settings.openingOrangeBalance || 0;
+  let otherDigital = settings.openingDigitalBalance || 0;
+
+  const addToWallet = (key: WalletKey, delta: number) => {
+    if (key === 'cash') cash += delta;
+    else if (key === 'wave') wave += delta;
+    else if (key === 'orange_money') orange += delta;
+    else otherDigital += delta;
+  };
 
   for (const tx of transactions) {
+    // Cancelled operations are kept for audit history but never affect treasury
+    if (tx.status === 'cancelled') continue;
+
     if (tx.type === 'sale') {
-      if (tx.paymentChannel === 'cash') {
-        cash += tx.amount;
-      } else {
-        digital += tx.amount;
-      }
-    } else if (tx.type === 'expense' || tx.type === 'purchase') {
-      if (tx.paymentChannel === 'cash') {
-        cash -= tx.amount;
-      } else {
-        digital -= tx.amount;
-      }
+      const wallet = resolveWalletKey(tx.paymentMethodId, tx.paymentMethodName, tx.paymentChannel);
+      addToWallet(wallet, tx.amount);
+    } else if (tx.type === 'expense' || tx.type === 'purchase' || tx.type === 'withdrawal') {
+      const wallet = resolveWalletKey(tx.paymentMethodId, tx.paymentMethodName, tx.paymentChannel);
+      addToWallet(wallet, -tx.amount);
     } else if (tx.type === 'transfer') {
+      const digitalKey = resolveWalletKey(tx.paymentMethodId, tx.paymentMethodName, 'digital');
+      const targetDigital: WalletKey = digitalKey === 'cash' ? 'other_digital' : digitalKey;
       if (tx.transferDirection === 'digital_to_cash') {
-        digital -= tx.amount;
+        addToWallet(targetDigital, -tx.amount);
         cash += tx.amount;
       } else if (tx.transferDirection === 'cash_to_digital') {
         cash -= tx.amount;
-        digital += tx.amount;
+        addToWallet(targetDigital, tx.amount);
       }
     }
   }
 
+  const roundedCash = Math.round(cash);
+  const roundedWave = Math.round(wave);
+  const roundedOrange = Math.round(orange);
+  const roundedOther = Math.round(otherDigital);
+  const digitalBalance = roundedWave + roundedOrange + roundedOther;
+
   return {
-    cashBalance: Math.round(cash),
-    digitalBalance: Math.round(digital),
-    totalBalance: Math.round(cash + digital),
+    cashBalance: roundedCash,
+    waveBalance: roundedWave,
+    orangeBalance: roundedOrange,
+    otherDigitalBalance: roundedOther,
+    digitalBalance,
+    totalBalance: roundedCash + digitalBalance,
   };
 }
 
@@ -167,6 +214,17 @@ export interface DailySeriesPoint {
   sales: number;
   expenses: number;
   purchases: number;
+  profit: number;
+}
+
+export interface ProductPerformanceRow {
+  productId: string;
+  name: string;
+  unit: string;
+  quantitySold: number;
+  revenue: number;
+  cost: number;
+  profit: number;
 }
 
 export interface PeriodReport {
@@ -174,26 +232,40 @@ export interface PeriodReport {
   endDate: string;
   totalSales: number;
   cashSales: number;
+  waveSales: number;
+  orangeSales: number;
   digitalSales: number;
+  totalDiscounts: number;
   totalExpenses: number;
+  totalWithdrawals: number;
   totalPurchases: number;
   totalTransfers: number;
+  realCogs: number;
+  manualEstimatedCogs: number;
   estimatedCogs: number;
+  realCostSalesCount: number;
+  manualSalesCount: number;
   grossMargin: number;
   estimatedNetProfit: number;
   salesCount: number;
+  cancelledCount: number;
   expensesCount: number;
+  withdrawalsCount: number;
   purchasesCount: number;
   dailySeries: DailySeriesPoint[];
   expensesByCategory: { name: string; amount: number }[];
   salesByPaymentMethod: { name: string; channel: 'cash' | 'digital'; amount: number }[];
+  topSellingProducts: ProductPerformanceRow[];
+  mostProfitableProducts: ProductPerformanceRow[];
+  lowStockProducts: ProductItem[];
 }
 
 export function computePeriodReport(
   transactions: TransactionRecord[],
   settings: ShopSettings,
   startDate: string,
-  endDate: string
+  endDate: string,
+  products: ProductItem[] = []
 ): PeriodReport {
   const filtered = transactions.filter(
     (tx) => tx.dateStr >= startDate && tx.dateStr <= endDate
@@ -201,30 +273,127 @@ export function computePeriodReport(
 
   let totalSales = 0;
   let cashSales = 0;
+  let waveSales = 0;
+  let orangeSales = 0;
   let digitalSales = 0;
+  let totalDiscounts = 0;
   let totalExpenses = 0;
+  let totalWithdrawals = 0;
   let totalPurchases = 0;
   let totalTransfers = 0;
+  let realCogs = 0;
+  let manualEstimatedCogs = 0;
+  let realCostSalesCount = 0;
+  let manualSalesCount = 0;
   let salesCount = 0;
+  let cancelledCount = 0;
   let expensesCount = 0;
+  let withdrawalsCount = 0;
   let purchasesCount = 0;
 
+  const fallbackMarginRatio =
+    Math.max(0, Math.min(95, settings.estimatedMarginPercent ?? 30)) / 100;
+
   const expCatMap = new Map<string, number>();
-  const payMethodMap = new Map<string, { name: string; channel: 'cash' | 'digital'; amount: number }>();
-  const dailyMap = new Map<string, { sales: number; expenses: number; purchases: number }>();
+  const payMethodMap = new Map<
+    string,
+    { name: string; channel: 'cash' | 'digital'; amount: number }
+  >();
+  const dailyMap = new Map<
+    string,
+    { sales: number; expenses: number; purchases: number; cogs: number }
+  >();
+  const prodStatsMap = new Map<string, ProductPerformanceRow>();
 
   for (const tx of filtered) {
-    const dayEntry = dailyMap.get(tx.dateStr) || { sales: 0, expenses: 0, purchases: 0 };
+    if (tx.status === 'cancelled') {
+      if (tx.type === 'sale') cancelledCount += 1;
+      continue;
+    }
+
+    const dayEntry = dailyMap.get(tx.dateStr) || {
+      sales: 0,
+      expenses: 0,
+      purchases: 0,
+      cogs: 0,
+    };
 
     if (tx.type === 'sale') {
       totalSales += tx.amount;
+      totalDiscounts += Math.max(0, tx.discount || 0);
       salesCount += 1;
       dayEntry.sales += tx.amount;
-      if (tx.paymentChannel === 'cash') {
+
+      const wallet = resolveWalletKey(
+        tx.paymentMethodId,
+        tx.paymentMethodName,
+        tx.paymentChannel
+      );
+      if (wallet === 'cash') {
         cashSales += tx.amount;
       } else {
         digitalSales += tx.amount;
+        if (wallet === 'wave') waveSales += tx.amount;
+        else if (wallet === 'orange_money') orangeSales += tx.amount;
       }
+
+      // Real Cost of Goods Sold (CMV) from product items when available
+      const hasItems = Array.isArray(tx.items) && tx.items.length > 0;
+      const isRealCost = Boolean(tx.hasRealCost || hasItems);
+      let txCogs = 0;
+      if (isRealCost) {
+        if (typeof tx.costTotal === 'number' && Number.isFinite(tx.costTotal)) {
+          txCogs = Math.max(0, Math.round(tx.costTotal));
+        } else if (hasItems && tx.items) {
+          txCogs = Math.max(
+            0,
+            Math.round(tx.items.reduce((acc, it) => acc + (it.lineCost ?? it.unitCost * it.quantity), 0))
+          );
+        }
+        realCogs += txCogs;
+        realCostSalesCount += 1;
+      } else {
+        // Fallback only for manual free-amount keypad sales without catalog products
+        txCogs = Math.round(tx.amount * (1 - fallbackMarginRatio));
+        manualEstimatedCogs += txCogs;
+        manualSalesCount += 1;
+      }
+      dayEntry.cogs += txCogs;
+
+      // Aggregate per-product performance for Top 10 & Profitability
+      if (hasItems && tx.items) {
+        const saleSubtotal =
+          tx.subtotal && tx.subtotal > 0
+            ? tx.subtotal
+            : tx.items.reduce((sum, it) => sum + (it.lineTotal ?? it.unitPrice * it.quantity), 0);
+        const discountRatio =
+          saleSubtotal > 0 && tx.discount && tx.discount > 0
+            ? Math.max(0, Math.min(1, (saleSubtotal - tx.discount) / saleSubtotal))
+            : 1;
+
+        for (const item of tx.items) {
+          const key = item.productId || item.name.toLowerCase().trim();
+          const lineRev = Math.round(
+            (item.lineTotal ?? item.unitPrice * item.quantity) * discountRatio
+          );
+          const lineCost = Math.round(item.lineCost ?? item.unitCost * item.quantity);
+          const prev = prodStatsMap.get(key) || {
+            productId: item.productId || key,
+            name: item.name,
+            unit: item.unit || 'pièce',
+            quantitySold: 0,
+            revenue: 0,
+            cost: 0,
+            profit: 0,
+          };
+          prev.quantitySold = Math.round((prev.quantitySold + item.quantity) * 100) / 100;
+          prev.revenue += lineRev;
+          prev.cost += lineCost;
+          prev.profit = prev.revenue - prev.cost;
+          prodStatsMap.set(key, prev);
+        }
+      }
+
       const existingMethod = payMethodMap.get(tx.paymentMethodName) || {
         name: tx.paymentMethodName,
         channel: tx.paymentChannel,
@@ -236,8 +405,12 @@ export function computePeriodReport(
       totalExpenses += tx.amount;
       expensesCount += 1;
       dayEntry.expenses += tx.amount;
-      const cat = tx.categoryName || 'Autres charges';
+      const cat = tx.categoryName || 'Autres dépenses';
       expCatMap.set(cat, (expCatMap.get(cat) || 0) + tx.amount);
+    } else if (tx.type === 'withdrawal') {
+      // Owner personal withdrawals NEVER reduce business net profit
+      totalWithdrawals += tx.amount;
+      withdrawalsCount += 1;
     } else if (tx.type === 'purchase') {
       totalPurchases += tx.amount;
       purchasesCount += 1;
@@ -249,11 +422,8 @@ export function computePeriodReport(
     dailyMap.set(tx.dateStr, dayEntry);
   }
 
-  // Cost of Goods Sold (CMV) = Sales * (1 - estimatedMarginPercent / 100)
-  // Profit = Gross Margin (Sales - COGS) - Operating Expenses (never subtracting raw stock purchases)
-  const marginRatio = Math.max(0, Math.min(95, settings.estimatedMarginPercent ?? 30)) / 100;
-  const grossMargin = Math.round(totalSales * marginRatio);
-  const estimatedCogs = Math.round(totalSales - grossMargin);
+  const estimatedCogs = Math.round(realCogs + manualEstimatedCogs);
+  const grossMargin = Math.round(totalSales - estimatedCogs);
   const estimatedNetProfit = Math.round(grossMargin - totalExpenses);
 
   const dailySeries: DailySeriesPoint[] = [];
@@ -266,16 +436,30 @@ export function computePeriodReport(
       const cur = new Date(startDt);
       cur.setDate(startDt.getDate() + i);
       const ds = toLocalDateStr(cur);
-      const entry = dailyMap.get(ds) || { sales: 0, expenses: 0, purchases: 0 };
+      const entry = dailyMap.get(ds) || { sales: 0, expenses: 0, purchases: 0, cogs: 0 };
       const label = cur.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
-      dailySeries.push({ dateStr: ds, label, ...entry });
+      dailySeries.push({
+        dateStr: ds,
+        label,
+        sales: Math.round(entry.sales),
+        expenses: Math.round(entry.expenses),
+        purchases: Math.round(entry.purchases),
+        profit: Math.round(entry.sales - entry.cogs - entry.expenses),
+      });
     }
   } else {
     const sortedDates = Array.from(dailyMap.keys()).sort();
     for (const ds of sortedDates) {
       const entry = dailyMap.get(ds)!;
       const [, m, d] = ds.split('-');
-      dailySeries.push({ dateStr: ds, label: `${d}/${m}`, ...entry });
+      dailySeries.push({
+        dateStr: ds,
+        label: `${d}/${m}`,
+        sales: Math.round(entry.sales),
+        expenses: Math.round(entry.expenses),
+        purchases: Math.round(entry.purchases),
+        profit: Math.round(entry.sales - entry.cogs - entry.expenses),
+      });
     }
   }
 
@@ -287,23 +471,48 @@ export function computePeriodReport(
     (a, b) => b.amount - a.amount
   );
 
+  const productPerf = Array.from(prodStatsMap.values());
+  const topSellingProducts = [...productPerf]
+    .sort((a, b) => b.revenue - a.revenue || b.quantitySold - a.quantitySold)
+    .slice(0, 10);
+  const mostProfitableProducts = [...productPerf]
+    .sort((a, b) => b.profit - a.profit)
+    .slice(0, 10);
+
+  const lowStockProducts = products
+    .filter((p) => p.active && p.stockQuantity <= p.lowStockThreshold)
+    .sort((a, b) => a.stockQuantity - b.stockQuantity);
+
   return {
     startDate,
     endDate,
     totalSales: Math.round(totalSales),
     cashSales: Math.round(cashSales),
+    waveSales: Math.round(waveSales),
+    orangeSales: Math.round(orangeSales),
     digitalSales: Math.round(digitalSales),
+    totalDiscounts: Math.round(totalDiscounts),
     totalExpenses: Math.round(totalExpenses),
+    totalWithdrawals: Math.round(totalWithdrawals),
     totalPurchases: Math.round(totalPurchases),
     totalTransfers: Math.round(totalTransfers),
+    realCogs: Math.round(realCogs),
+    manualEstimatedCogs: Math.round(manualEstimatedCogs),
     estimatedCogs,
+    realCostSalesCount,
+    manualSalesCount,
     grossMargin,
     estimatedNetProfit,
     salesCount,
+    cancelledCount,
     expensesCount,
+    withdrawalsCount,
     purchasesCount,
     dailySeries,
     expensesByCategory,
     salesByPaymentMethod,
+    topSellingProducts,
+    mostProfitableProducts,
+    lowStockProducts,
   };
 }

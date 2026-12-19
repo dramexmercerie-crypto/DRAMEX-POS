@@ -33,13 +33,14 @@ interface TransactionsPageProps {
 }
 
 type DateFilterPreset = 'all' | 'today' | 'week' | 'month' | 'custom';
+type TypeFilterOption = 'all' | TransactionType | 'cancelled';
 
 export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }) => {
   const { transactions, balances, settings, hideBalances } = usePos();
   const [searchOpen, setSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilterOption>('all');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('all');
   const [customDate, setCustomDate] = useState(getTodayStr());
 
@@ -55,11 +56,16 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
     const q = searchQuery.trim().toLowerCase();
 
     return transactions.filter((tx) => {
-      if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+      if (typeFilter === 'cancelled') {
+        if (tx.status !== 'cancelled') return false;
+      } else if (typeFilter !== 'all' && tx.type !== typeFilter) {
+        return false;
+      }
 
       if (datePreset === 'today' && tx.dateStr !== today) return false;
       if (datePreset === 'week' && (tx.dateStr < week.start || tx.dateStr > week.end)) return false;
-      if (datePreset === 'month' && (tx.dateStr < month.start || tx.dateStr > month.end)) return false;
+      if (datePreset === 'month' && (tx.dateStr < month.start || tx.dateStr > month.end))
+        return false;
       if (datePreset === 'custom' && customDate && tx.dateStr !== customDate) return false;
 
       if (q) {
@@ -69,6 +75,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
           tx.categoryName,
           tx.productName,
           tx.supplier,
+          tx.cancelReason || '',
           TRANSACTION_TYPE_LABEL[tx.type],
           String(tx.amount),
         ]
@@ -85,6 +92,9 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
     setDatePreset('all');
     setSearchQuery('');
   };
+
+  const moneyShort = (val: number) =>
+    hideBalances ? '•••• F' : formatMoney(val, settings.currency, true);
 
   return (
     <div className="min-h-full flex flex-col pos-header-bg">
@@ -110,21 +120,34 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
             </button>
           </div>
 
-          {/* Two-column Digital & Cash Balance strip */}
-          <div className="mt-5 grid grid-cols-2 divide-x divide-white/20">
-            <div className="pr-4">
-              <p className="text-xs text-white/80 font-medium">Solde digital</p>
-              <p className="text-2xl font-bold text-white tabular-nums mt-1">
-                {hideBalances ? '•••• F' : formatMoney(balances.digitalBalance, settings.currency, true)}
+          {/* Separate Treasury Balances: Espèces / Wave / Orange Money */}
+          <div className="mt-5 grid grid-cols-3 divide-x divide-white/20">
+            <div className="pr-3">
+              <p className="text-[11px] text-white/80 font-medium">Espèces</p>
+              <p className="text-base sm:text-xl font-bold text-white tabular-nums mt-0.5 truncate">
+                {moneyShort(balances.cashBalance)}
               </p>
             </div>
-            <div className="pl-5">
-              <p className="text-xs text-white/80 font-medium">Solde Espèces</p>
-              <p className="text-2xl font-bold text-white tabular-nums mt-1">
-                {hideBalances ? '•••• F' : formatMoney(balances.cashBalance, settings.currency, true)}
+            <div className="px-3">
+              <p className="text-[11px] text-white/80 font-medium">Wave</p>
+              <p className="text-base sm:text-xl font-bold text-white tabular-nums mt-0.5 truncate">
+                {moneyShort(balances.waveBalance)}
+              </p>
+            </div>
+            <div className="pl-3">
+              <p className="text-[11px] text-white/80 font-medium">Orange Money</p>
+              <p className="text-base sm:text-xl font-bold text-white tabular-nums mt-0.5 truncate">
+                {moneyShort(balances.orangeBalance)}
               </p>
             </div>
           </div>
+
+          {balances.otherDigitalBalance !== 0 && (
+            <p className="mt-2 text-[11px] text-white/75 tabular-nums">
+              Autre digital : {moneyShort(balances.otherDigitalBalance)} · Total disponible :{' '}
+              <strong className="text-white">{moneyShort(balances.totalBalance)}</strong>
+            </p>
+          )}
         </div>
       </div>
 
@@ -157,7 +180,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
               className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] py-3.5 px-2 text-[#006B68] hover:bg-[#E9F0F5] active:scale-[0.98] transition-all min-h-[82px]"
             >
               <ArrowLeftRight className="w-6 h-6 mb-1.5" />
-              <span className="text-xs font-semibold whitespace-nowrap">Retrait</span>
+              <span className="text-xs font-semibold whitespace-nowrap">Transfert</span>
             </button>
 
             <button
@@ -166,7 +189,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
               className="flex flex-col items-center justify-center rounded-2xl bg-[#F4F7FA] border border-[#E5ECF2] py-3.5 px-2 text-[#006B68] hover:bg-[#E9F0F5] active:scale-[0.98] transition-all min-h-[82px]"
             >
               <Coins className="w-6 h-6 mb-1.5" />
-              <span className="text-xs font-semibold whitespace-nowrap">Paiement</span>
+              <span className="text-xs font-semibold whitespace-nowrap">Sortie</span>
             </button>
           </div>
 
@@ -178,7 +201,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#0E2B2E] hover:border-[#006B68] hover:text-[#006B68] transition-colors"
             >
               <ReceiptText className="w-4 h-4 text-amber-600" />
-              Gérer les Dépenses
+              Dépenses & Retraits perso
             </button>
             <button
               type="button"
@@ -229,7 +252,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Rechercher par montant, produit, note, Wave, Espèces..."
+                placeholder="Rechercher par montant, produit, note, Wave, Orange..."
                 className="w-full rounded-xl border border-slate-200 bg-[#F7F9FA] pl-10 pr-10 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68] focus:bg-white"
               />
               {searchQuery && (
@@ -254,9 +277,11 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ onNavigate }
                     [
                       ['all', 'Tout'],
                       ['sale', 'Ventes'],
-                      ['expense', 'Dépenses'],
+                      ['expense', 'Dépenses pro'],
+                      ['withdrawal', 'Retraits perso'],
                       ['purchase', 'Achats stock'],
                       ['transfer', 'Transferts'],
+                      ['cancelled', 'Annulées'],
                     ] as const
                   ).map(([val, label]) => (
                     <button

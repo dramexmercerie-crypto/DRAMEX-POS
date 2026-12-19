@@ -68,6 +68,10 @@ service cloud.firestore {
           'estimatedMarginPercent',
           'openingCashBalance',
           'openingDigitalBalance',
+          'openingWaveBalance',
+          'openingOrangeBalance',
+          'pinHash',
+          'pinEnabled',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -77,6 +81,53 @@ service cloud.firestore {
         data.estimatedMarginPercent is number && data.estimatedMarginPercent >= 0 && data.estimatedMarginPercent <= 95 &&
         data.openingCashBalance is number && data.openingCashBalance >= 0 && data.openingCashBalance <= 1000000000 &&
         data.openingDigitalBalance is number && data.openingDigitalBalance >= 0 && data.openingDigitalBalance <= 1000000000 &&
+        (!('openingWaveBalance' in data) || (data.openingWaveBalance is number && data.openingWaveBalance >= 0 && data.openingWaveBalance <= 1000000000)) &&
+        (!('openingOrangeBalance' in data) || (data.openingOrangeBalance is number && data.openingOrangeBalance >= 0 && data.openingOrangeBalance <= 1000000000)) &&
+        (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
+        (!('pinEnabled' in data) || data.pinEnabled is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'category',
+          'photoDataUrl',
+          'stockQuantity',
+          'unit',
+          'purchasePrice',
+          'salePrice',
+          'lowStockThreshold',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'category',
+          'photoDataUrl',
+          'stockQuantity',
+          'unit',
+          'purchasePrice',
+          'salePrice',
+          'lowStockThreshold',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.category is string && data.category.size() <= 64 &&
+        data.photoDataUrl is string && data.photoDataUrl.size() <= 150000 &&
+        data.stockQuantity is number && data.stockQuantity >= 0 && data.stockQuantity <= 1000000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 1000000000 &&
+        data.salePrice is number && data.salePrice >= 0 && data.salePrice <= 1000000000 &&
+        data.lowStockThreshold is number && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 1000000 &&
+        data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -115,17 +166,26 @@ service cloud.firestore {
           'expression',
           'categoryId',
           'categoryName',
+          'productId',
           'productName',
           'quantity',
           'unitPrice',
           'supplier',
+          'subtotal',
+          'discount',
+          'costTotal',
+          'hasRealCost',
+          'items',
+          'status',
+          'cancelReason',
+          'cancelledAt',
           'dateStr',
           'occurredAt',
           'createdAt',
           'updatedAt'
         ]) &&
         data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
-        data.type in ['sale', 'expense', 'purchase', 'transfer'] &&
+        data.type in ['sale', 'expense', 'purchase', 'transfer', 'withdrawal'] &&
         data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
         isShortId(data.paymentMethodId) &&
         data.paymentMethodName is string && data.paymentMethodName.size() >= 1 && data.paymentMethodName.size() <= 64 &&
@@ -138,11 +198,20 @@ service cloud.firestore {
         data.expression is string && data.expression.size() <= 250 &&
         isOptionalShortId(data.categoryId) &&
         data.categoryName is string && data.categoryName.size() <= 64 &&
+        (!('productId' in data) || isOptionalShortId(data.productId)) &&
         data.productName is string && data.productName.size() <= 100 &&
         data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
         data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000 &&
         (data.type != 'purchase' || (data.productName.size() >= 1 && data.quantity > 0 && data.unitPrice > 0)) &&
         data.supplier is string && data.supplier.size() <= 100 &&
+        (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000)) &&
+        (!('discount' in data) || (data.discount is number && data.discount >= 0 && data.discount <= 1000000000)) &&
+        (!('costTotal' in data) || (data.costTotal is number && data.costTotal >= 0 && data.costTotal <= 1000000000)) &&
+        (!('hasRealCost' in data) || data.hasRealCost is bool) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 40 && (data.items.size() == 0 || data.items[0] is map))) &&
+        (!('status' in data) || data.status in ['completed', 'cancelled']) &&
+        (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 200)) &&
+        (!('cancelledAt' in data) || (data.cancelledAt is number && data.cancelledAt >= 0)) &&
         data.dateStr is string && data.dateStr.size() == 10 && data.dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         data.occurredAt is number && data.occurredAt > 0 &&
         data.createdAt is timestamp &&
@@ -193,9 +262,47 @@ service cloud.firestore {
           'estimatedMarginPercent',
           'openingCashBalance',
           'openingDigitalBalance',
+          'openingWaveBalance',
+          'openingOrangeBalance',
+          'pinHash',
+          'pinEnabled',
           'updatedAt'
         ]);
       allow delete: if false;
+
+      match /products/{productId} {
+        allow get: if isShopOwner(shopId) && isValidId(productId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isShopOwner(shopId) && existing().ownerId == request.auth.uid;
+        allow create: if isShopOwner(shopId) &&
+          isValidId(productId) &&
+          isValidProduct(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          shopExistsAfterForOwner(shopId);
+        allow update: if isShopOwner(shopId) &&
+          isValidId(productId) &&
+          isValidProduct(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'category',
+            'photoDataUrl',
+            'stockQuantity',
+            'unit',
+            'purchasePrice',
+            'salePrice',
+            'lowStockThreshold',
+            'active',
+            'updatedAt'
+          ]) &&
+          shopExistsForOwner(shopId);
+        allow delete: if isShopOwner(shopId) &&
+          isValidId(productId) &&
+          existing().ownerId == request.auth.uid &&
+          shopExistsForOwner(shopId);
+      }
 
       match /transactions/{transactionId} {
         allow get: if isShopOwner(shopId) && isValidId(transactionId) && (resource == null || existing().ownerId == request.auth.uid);
@@ -223,10 +330,19 @@ service cloud.firestore {
             'expression',
             'categoryId',
             'categoryName',
+            'productId',
             'productName',
             'quantity',
             'unitPrice',
             'supplier',
+            'subtotal',
+            'discount',
+            'costTotal',
+            'hasRealCost',
+            'items',
+            'status',
+            'cancelReason',
+            'cancelledAt',
             'dateStr',
             'occurredAt',
             'updatedAt'
