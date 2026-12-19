@@ -26,6 +26,19 @@ export interface ShopSettings {
   pinEnabled?: boolean;
 }
 
+export interface ProductVariant {
+  id: string;
+  name: string;
+  purchasePrice: number;
+  salePrice: number;
+  stockQuantity: number;
+  /**
+   * 0 = variant tracks its own stockQuantity.
+   * > 0 = variant deducts (quantity * parentQtyFactor) from parent product stock (e.g. 0.5 for "50 cm extra" on a fabric sold per meter).
+   */
+  parentQtyFactor?: number;
+}
+
 export interface ProductItem {
   id: string;
   ownerId: string;
@@ -38,10 +51,14 @@ export interface ProductItem {
   salePrice: number;
   lowStockThreshold: number;
   active: boolean;
+  variants?: ProductVariant[];
 }
 
 export interface SaleLineItem {
   productId: string;
+  variantId?: string;
+  variantName?: string;
+  parentQtyFactor?: number;
   name: string;
   unit: string;
   quantity: number;
@@ -66,6 +83,8 @@ export interface TransactionRecord {
   categoryName: string;
   productId?: string;
   productName: string;
+  variantId?: string;
+  variantName?: string;
   quantity: number;
   unitPrice: number;
   supplier: string;
@@ -105,6 +124,8 @@ export const FIELD_LIMITS = {
   expressionMax: 250,
   categoryNameMax: 64,
   productNameMax: 100,
+  variantNameMax: 64,
+  maxVariantsPerProduct: 30,
   unitMax: 24,
   supplierMax: 100,
   paymentMethodNameMax: 64,

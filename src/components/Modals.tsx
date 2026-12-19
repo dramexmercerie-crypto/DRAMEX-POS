@@ -162,7 +162,7 @@ export const PaymentSheetModal: React.FC<PaymentSheetModalProps> = ({
           <div className="mt-3 rounded-xl bg-[#F4F7FA] p-3 max-h-28 overflow-y-auto space-y-1">
             {items!.map((it) => (
               <div
-                key={it.productId}
+                key={it.variantId ? `${it.productId}__${it.variantId}` : it.productId}
                 className="flex items-center justify-between text-xs text-[#0E2B2E] gap-2"
               >
                 <span className="truncate">
@@ -627,6 +627,8 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
           transaction.type === 'expense' ? cat?.name || transaction.categoryName : '',
         productId: transaction.productId,
         productName: transaction.type === 'purchase' ? productName.trim() || 'Article' : '',
+        variantId: transaction.variantId,
+        variantName: transaction.variantName,
         quantity: transaction.type === 'purchase' ? qty : 0,
         unitPrice: transaction.type === 'purchase' ? unitP : 0,
         supplier: transaction.type === 'purchase' ? supplier.trim() : '',
@@ -707,7 +709,7 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
               <p className="text-[11px] font-bold text-slate-500 mb-1">Articles vendus</p>
               {transaction.items.map((it) => (
                 <div
-                  key={it.productId}
+                  key={it.variantId ? `${it.productId}__${it.variantId}` : it.productId}
                   className="flex items-center justify-between text-xs text-[#0E2B2E]"
                 >
                   <span className="truncate">

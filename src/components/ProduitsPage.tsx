@@ -16,7 +16,9 @@ import {
   AppPage,
   DEFAULT_PRODUCT_CATEGORIES,
   DEFAULT_PRODUCT_UNITS,
+  FIELD_LIMITS,
   ProductItem,
+  ProductVariant,
 } from '../types';
 import { resizeImageToDataUrl } from '../utils/crypto';
 import { formatMoney, formatQuantityFr } from '../utils/finance';
@@ -24,6 +26,16 @@ import { ShopHeaderPill } from './ShopHeaderPill';
 
 interface ProduitsPageProps {
   onNavigate: (page: AppPage) => void;
+}
+
+interface VariantFormRow {
+  id: string;
+  name: string;
+  purchasePrice: string;
+  salePrice: string;
+  stockMode: 'parent' | 'own';
+  stockQuantity: string;
+  parentQtyFactor: string;
 }
 
 interface ProductFormState {
@@ -36,6 +48,7 @@ interface ProductFormState {
   purchasePrice: string;
   salePrice: string;
   lowStockThreshold: string;
+  variants: VariantFormRow[];
 }
 
 const EMPTY_FORM: ProductFormState = {
@@ -48,7 +61,12 @@ const EMPTY_FORM: ProductFormState = {
   purchasePrice: '',
   salePrice: '',
   lowStockThreshold: '5',
+  variants: [],
 };
+
+function createVariantId(): string {
+  return `var_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
 
 export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
   const { products, settings, addProduct, updateProduct, deleteProduct } = usePos();
@@ -94,7 +112,8 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
       if (showOnlyLow && p.stockQuantity > p.lowStockThreshold) return false;
       if (selectedCategory !== 'ALL' && p.category !== selectedCategory) return false;
       if (q) {
-        const hay = `${p.name} ${p.category} ${p.unit}`.toLowerCase();
+        const variantsText = (p.variants || []).map((v) => v.name).join(' ');
+        const hay = `${p.name} ${p.category} ${p.unit} ${variantsText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -119,10 +138,56 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
       purchasePrice: String(p.purchasePrice),
       salePrice: String(p.salePrice),
       lowStockThreshold: String(p.lowStockThreshold),
+      variants: (p.variants || []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        purchasePrice: v.purchasePrice > 0 ? String(v.purchasePrice) : '',
+        salePrice: v.salePrice > 0 ? String(v.salePrice) : '',
+        stockMode: v.parentQtyFactor && v.parentQtyFactor > 0 ? 'parent' : 'own',
+        stockQuantity: String(v.stockQuantity ?? 0),
+        parentQtyFactor:
+          v.parentQtyFactor && v.parentQtyFactor > 0 ? String(v.parentQtyFactor) : '0.5',
+      })),
     });
     setConfirmDelete(false);
     setErrorMsg(null);
     setModalOpen(true);
+  };
+
+  const handleAddVariantRow = () => {
+    setForm((prev) => {
+      if (prev.variants.length >= FIELD_LIMITS.maxVariantsPerProduct) return prev;
+      const isLengthUnit = prev.unit === 'mètre' || prev.unit === 'yard';
+      return {
+        ...prev,
+        variants: [
+          ...prev.variants,
+          {
+            id: createVariantId(),
+            name: '',
+            purchasePrice: '',
+            salePrice: '',
+            stockMode: isLengthUnit ? 'parent' : 'own',
+            stockQuantity: '0',
+            parentQtyFactor: isLengthUnit ? '0.5' : '1',
+          },
+        ],
+      };
+    });
+  };
+
+  const updateVariantRow = (id: string, patch: Partial<VariantFormRow>) => {
+    setForm((prev) => ({
+      ...prev,
+      variants: prev.variants.map((v) => (v.id === id ? { ...v, ...patch } : v)),
+    }));
+  };
+
+  const removeVariantRow = (id: string) => {
+    setForm((prev) => ({
+      ...prev,
+      variants: prev.variants.filter((v) => v.id !== id),
+    }));
   };
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -155,6 +220,46 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
       return;
     }
 
+    const parsedVariants: ProductVariant[] = [];
+    for (const row of form.variants) {
+      const vName = row.name.trim();
+      if (!vName) {
+        setErrorMsg('Chaque variante doit avoir un nom (ex : 50 cm extra).');
+        return;
+      }
+      const vSale = Math.max(0, Math.round(Number(row.salePrice) || 0));
+      if (vSale <= 0) {
+        setErrorMsg(`Saisissez un prix de vente valide pour « ${vName} ».`);
+        return;
+      }
+      const vPurchase = Math.max(0, Math.round(Number(row.purchasePrice) || 0));
+      if (row.stockMode === 'parent') {
+        const factor = Math.max(0, Number(row.parentQtyFactor.replace(',', '.')) || 0);
+        if (factor <= 0) {
+          setErrorMsg(`Indiquez la quantité déduite du stock pour « ${vName} » (ex : 0.5).`);
+          return;
+        }
+        parsedVariants.push({
+          id: row.id || createVariantId(),
+          name: vName.slice(0, FIELD_LIMITS.variantNameMax),
+          purchasePrice: vPurchase,
+          salePrice: vSale,
+          stockQuantity: 0,
+          parentQtyFactor: Math.round(factor * 100) / 100,
+        });
+      } else {
+        const vStock = Math.max(0, Number(row.stockQuantity.replace(',', '.')) || 0);
+        parsedVariants.push({
+          id: row.id || createVariantId(),
+          name: vName.slice(0, FIELD_LIMITS.variantNameMax),
+          purchasePrice: vPurchase,
+          salePrice: vSale,
+          stockQuantity: Math.round(vStock * 100) / 100,
+          parentQtyFactor: 0,
+        });
+      }
+    }
+
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -169,6 +274,7 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
           salePrice,
           lowStockThreshold,
           active: true,
+          variants: parsedVariants,
         });
         showToast('Produit mis à jour');
       } else {
@@ -182,6 +288,7 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
           salePrice,
           lowStockThreshold,
           active: true,
+          variants: parsedVariants,
         });
         showToast('Produit ajouté au catalogue');
       }
@@ -439,6 +546,17 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                           {formatMoney(unitProfit, settings.currency, true)}
                         </span>
                       </div>
+
+                      {p.variants && p.variants.length > 0 && (
+                        <p className="mt-1.5 text-[11px] font-semibold text-[#006B68] truncate tabular-nums">
+                          {p.variants.length} variante{p.variants.length > 1 ? 's' : ''} · dès{' '}
+                          {formatMoney(
+                            Math.min(p.salePrice, ...p.variants.map((v) => v.salePrice)),
+                            settings.currency,
+                            true
+                          )}
+                        </p>
+                      )}
                     </div>
                   </button>
                 );
@@ -644,6 +762,195 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm tabular-nums focus:outline-none focus:border-[#006B68]"
                   />
                 </div>
+              </div>
+
+              {/* Variants Section */}
+              <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#0E2B2E]">Variantes (facultatif)</p>
+                    <p className="text-[11px] text-slate-500">
+                      Ex : 50 cm extra, couleur ou taille différente
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddVariantRow}
+                    disabled={form.variants.length >= FIELD_LIMITS.maxVariantsPerProduct}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#EAF5F3] hover:bg-[#D1EAE7] text-[#005B58] px-3 py-1.5 text-xs font-bold transition-colors shrink-0 disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Ajouter
+                  </button>
+                </div>
+
+                {form.variants.length > 0 && (
+                  <div className="space-y-2.5">
+                    {form.variants.map((v) => {
+                      const vSale = Math.max(0, Math.round(Number(v.salePrice) || 0));
+                      const vPurchase = Math.max(0, Math.round(Number(v.purchasePrice) || 0));
+                      const vProfit = vSale - vPurchase;
+                      const factorNum = Math.max(
+                        0,
+                        Number(v.parentQtyFactor.replace(',', '.')) || 0
+                      );
+
+                      return (
+                        <div
+                          key={v.id}
+                          className="rounded-2xl border border-slate-200 bg-[#F8FAFB] p-3 space-y-2.5"
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={FIELD_LIMITS.variantNameMax}
+                              value={v.name}
+                              onChange={(e) => updateVariantRow(v.id, { name: e.target.value })}
+                              placeholder="Ex : 50 cm extra, Blanc, Noir..."
+                              className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => removeVariantRow(v.id)}
+                              aria-label="Retirer cette variante"
+                              className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-rose-500 hover:bg-rose-50 flex items-center justify-center shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                Prix d’achat ({settings.currency})
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                value={v.purchasePrice}
+                                onChange={(e) =>
+                                  updateVariantRow(v.id, { purchasePrice: e.target.value })
+                                }
+                                placeholder={
+                                  v.stockMode === 'parent' && formPurchase > 0 && factorNum > 0
+                                    ? String(Math.round(formPurchase * factorNum))
+                                    : '0'
+                                }
+                                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                Prix de vente ({settings.currency}) *
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="1"
+                                value={v.salePrice}
+                                onChange={(e) =>
+                                  updateVariantRow(v.id, { salePrice: e.target.value })
+                                }
+                                placeholder={
+                                  v.stockMode === 'parent' && formSale > 0 && factorNum > 0
+                                    ? String(Math.round(formSale * factorNum))
+                                    : 'Ex : 250'
+                                }
+                                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-[#006B68] tabular-nums focus:outline-none focus:border-[#006B68]"
+                              />
+                            </div>
+                          </div>
+
+                          {vSale > 0 && (
+                            <p className="text-[10px] text-slate-500 tabular-nums text-right">
+                              Gain :{' '}
+                              <span
+                                className={`font-bold ${
+                                  vProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                }`}
+                              >
+                                {vProfit >= 0 ? '+' : ''}
+                                {formatMoney(vProfit, settings.currency)}
+                              </span>
+                            </p>
+                          )}
+
+                          {/* Stock Mode Selector */}
+                          <div className="space-y-1.5">
+                            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70">
+                              <button
+                                type="button"
+                                onClick={() => updateVariantRow(v.id, { stockMode: 'parent' })}
+                                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors ${
+                                  v.stockMode === 'parent'
+                                    ? 'bg-white text-[#005B58] shadow-xs'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                Du stock produit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateVariantRow(v.id, { stockMode: 'own' })}
+                                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors ${
+                                  v.stockMode === 'own'
+                                    ? 'bg-white text-[#005B58] shadow-xs'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                Stock propre
+                              </button>
+                            </div>
+
+                            {v.stockMode === 'parent' ? (
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Qté déduite ({form.unit})
+                                  </label>
+                                  <input
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="any"
+                                    min="0.01"
+                                    value={v.parentQtyFactor}
+                                    onChange={(e) =>
+                                      updateVariantRow(v.id, { parentQtyFactor: e.target.value })
+                                    }
+                                    placeholder="0.5"
+                                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"
+                                  />
+                                </div>
+                                <p className="flex-1 text-[10px] text-slate-500 leading-snug pt-3">
+                                  Ex : <strong className="text-[#0E2B2E]">0.5</strong> pour 50 cm
+                                  extra sur un produit en {form.unit}.
+                                </p>
+                              </div>
+                            ) : (
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  Quantité en stock (cette variante)
+                                </label>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="any"
+                                  min="0"
+                                  value={v.stockQuantity}
+                                  onChange={(e) =>
+                                    updateVariantRow(v.id, { stockQuantity: e.target.value })
+                                  }
+                                  className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {errorMsg && (

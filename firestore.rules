@@ -115,6 +115,7 @@ service cloud.firestore {
           'salePrice',
           'lowStockThreshold',
           'active',
+          'variants',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -128,6 +129,7 @@ service cloud.firestore {
         data.salePrice is number && data.salePrice >= 0 && data.salePrice <= 1000000000 &&
         data.lowStockThreshold is number && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 1000000 &&
         data.active is bool &&
+        (!('variants' in data) || (data.variants is list && data.variants.size() <= 30 && (data.variants.size() == 0 || data.variants[0] is map))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -168,6 +170,8 @@ service cloud.firestore {
           'categoryName',
           'productId',
           'productName',
+          'variantId',
+          'variantName',
           'quantity',
           'unitPrice',
           'supplier',
@@ -200,6 +204,8 @@ service cloud.firestore {
         data.categoryName is string && data.categoryName.size() <= 64 &&
         (!('productId' in data) || isOptionalShortId(data.productId)) &&
         data.productName is string && data.productName.size() <= 100 &&
+        (!('variantId' in data) || isOptionalShortId(data.variantId)) &&
+        (!('variantName' in data) || (data.variantName is string && data.variantName.size() <= 64)) &&
         data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
         data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000 &&
         (data.type != 'purchase' || (data.productName.size() >= 1 && data.quantity > 0 && data.unitPrice > 0)) &&
@@ -295,6 +301,7 @@ service cloud.firestore {
             'salePrice',
             'lowStockThreshold',
             'active',
+            'variants',
             'updatedAt'
           ]) &&
           shopExistsForOwner(shopId);
@@ -332,6 +339,8 @@ service cloud.firestore {
             'categoryName',
             'productId',
             'productName',
+            'variantId',
+            'variantName',
             'quantity',
             'unitPrice',
             'supplier',

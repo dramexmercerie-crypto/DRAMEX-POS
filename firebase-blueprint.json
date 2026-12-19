@@ -107,6 +107,9 @@
         "active": {
           "type": "boolean"
         },
+        "variants": {
+          "type": "array"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -191,6 +194,14 @@
         "productName": {
           "type": "string",
           "maxLength": 100
+        },
+        "variantId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "variantName": {
+          "type": "string",
+          "maxLength": 64
         },
         "quantity": {
           "type": "number"

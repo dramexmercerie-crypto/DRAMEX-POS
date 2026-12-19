@@ -372,13 +372,15 @@ export function computePeriodReport(
             : 1;
 
         for (const item of tx.items) {
-          const key = item.productId || item.name.toLowerCase().trim();
+          const key = item.variantId
+            ? `${item.productId || item.name}__${item.variantId}`
+            : item.productId || item.name.toLowerCase().trim();
           const lineRev = Math.round(
             (item.lineTotal ?? item.unitPrice * item.quantity) * discountRatio
           );
           const lineCost = Math.round(item.lineCost ?? item.unitCost * item.quantity);
           const prev = prodStatsMap.get(key) || {
-            productId: item.productId || key,
+            productId: key,
             name: item.name,
             unit: item.unit || 'pièce',
             quantitySold: 0,

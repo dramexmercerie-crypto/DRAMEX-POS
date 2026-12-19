@@ -39,6 +39,7 @@ import {
   PaymentChannel,
   PaymentMethodItem,
   ProductItem,
+  ProductVariant,
   SaleLineItem,
   ShopSettings,
   TransactionRecord,
@@ -144,6 +145,7 @@ export interface NewProductInput {
   salePrice: number;
   lowStockThreshold: number;
   active?: boolean;
+  variants?: ProductVariant[];
 }
 
 export interface NewTransactionInput {
@@ -159,6 +161,8 @@ export interface NewTransactionInput {
   categoryName?: string;
   productId?: string;
   productName?: string;
+  variantId?: string;
+  variantName?: string;
   quantity?: number;
   unitPrice?: number;
   supplier?: string;
@@ -218,14 +222,111 @@ interface PosContextValue {
 
 const PosContext = createContext<PosContextValue | null>(null);
 
+function sanitizeProductVariants(variants: ProductVariant[] | undefined): ProductVariant[] {
+  if (!Array.isArray(variants)) return [];
+  return variants
+    .filter((v) => clampStr(v.name, FIELD_LIMITS.variantNameMax).length > 0)
+    .slice(0, FIELD_LIMITS.maxVariantsPerProduct)
+    .map((v) => ({
+      id: clampSafeId(v.id) || makeSafeId('var'),
+      name: clampStr(v.name, FIELD_LIMITS.variantNameMax),
+      purchasePrice: clampNonNegativeAmount(v.purchasePrice),
+      salePrice: clampNonNegativeAmount(v.salePrice),
+      stockQuantity: Math.max(0, clampQuantity(v.stockQuantity)),
+      parentQtyFactor:
+        v.parentQtyFactor && Number.isFinite(v.parentQtyFactor) && v.parentQtyFactor > 0
+          ? Math.min(Math.round(v.parentQtyFactor * 1000) / 1000, FIELD_LIMITS.maxQuantity)
+          : 0,
+    }));
+}
+
+function parseFirestoreVariants(raw: unknown): ProductVariant[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is Record<string, unknown> => typeof v === 'object' && v !== null)
+    .map((v) => ({
+      id: String(v.id || makeSafeId('var')),
+      name: String(v.name || ''),
+      purchasePrice: Number(v.purchasePrice ?? 0),
+      salePrice: Number(v.salePrice ?? 0),
+      stockQuantity: Number(v.stockQuantity ?? 0),
+      parentQtyFactor: Number(v.parentQtyFactor ?? 0),
+    }))
+    .filter((v) => v.name.length > 0);
+}
+
+interface StockChangePlan {
+  parentQtyDelta: number;
+  newParentPurchasePrice?: number;
+  variantChanges: Map<string, { qtyDelta: number; newPurchasePrice?: number }>;
+}
+
+function getOrCreateStockPlan(
+  map: Map<string, StockChangePlan>,
+  productId: string
+): StockChangePlan {
+  let plan = map.get(productId);
+  if (!plan) {
+    plan = { parentQtyDelta: 0, variantChanges: new Map() };
+    map.set(productId, plan);
+  }
+  return plan;
+}
+
+function applyStockPlanToProduct(
+  prod: ProductItem,
+  plan: StockChangePlan
+): { stockQuantity: number; purchasePrice: number; variants: ProductVariant[] } {
+  const nextStock = Math.max(
+    0,
+    Math.round((prod.stockQuantity + plan.parentQtyDelta) * 1000) / 1000
+  );
+  const nextPurchasePrice =
+    plan.newParentPurchasePrice !== undefined ? plan.newParentPurchasePrice : prod.purchasePrice;
+  const nextVariants = (prod.variants || []).map((v) => {
+    const vc = plan.variantChanges.get(v.id);
+    if (!vc) return v;
+    return {
+      ...v,
+      stockQuantity: Math.max(0, Math.round((v.stockQuantity + vc.qtyDelta) * 1000) / 1000),
+      purchasePrice: vc.newPurchasePrice !== undefined ? vc.newPurchasePrice : v.purchasePrice,
+    };
+  });
+  return { stockQuantity: nextStock, purchasePrice: nextPurchasePrice, variants: nextVariants };
+}
+
+function addSaleItemToStockMap(
+  map: Map<string, StockChangePlan>,
+  item: SaleLineItem,
+  sign: -1 | 1
+) {
+  if (!item.productId) return;
+  const plan = getOrCreateStockPlan(map, item.productId);
+  const factor = item.parentQtyFactor && item.parentQtyFactor > 0 ? item.parentQtyFactor : 0;
+  if (item.variantId && factor === 0) {
+    const prev = plan.variantChanges.get(item.variantId)?.qtyDelta || 0;
+    plan.variantChanges.set(item.variantId, { qtyDelta: prev + sign * item.quantity });
+  } else {
+    const unitsToMove = factor > 0 ? item.quantity * factor : item.quantity;
+    plan.parentQtyDelta += sign * unitsToMove;
+  }
+}
+
 function sanitizeSaleItems(items: SaleLineItem[] | undefined): SaleLineItem[] {
   if (!Array.isArray(items)) return [];
   return items.slice(0, FIELD_LIMITS.maxItemsPerSale).map((it) => {
     const qty = clampQuantity(it.quantity);
     const unitPrice = clampNonNegativeAmount(it.unitPrice);
     const unitCost = clampNonNegativeAmount(it.unitCost);
+    const factor =
+      it.parentQtyFactor && Number.isFinite(it.parentQtyFactor) && it.parentQtyFactor > 0
+        ? Math.min(Math.round(it.parentQtyFactor * 1000) / 1000, FIELD_LIMITS.maxQuantity)
+        : 0;
     return {
       productId: clampSafeId(it.productId),
+      variantId: clampSafeId(it.variantId),
+      variantName: clampStr(it.variantName, FIELD_LIMITS.variantNameMax),
+      parentQtyFactor: factor,
       name: clampStr(it.name, FIELD_LIMITS.productNameMax) || 'Article',
       unit: clampStr(it.unit, FIELD_LIMITS.unitMax) || 'pièce',
       quantity: qty,
@@ -254,6 +355,10 @@ function buildSanitizedTx(
   const productId = isPurchase ? clampSafeId(input.productId) : '';
   const productName = isPurchase
     ? clampStr(input.productName || 'Article', FIELD_LIMITS.productNameMax) || 'Article'
+    : '';
+  const variantId = isPurchase ? clampSafeId(input.variantId) : '';
+  const variantName = isPurchase
+    ? clampStr(input.variantName, FIELD_LIMITS.variantNameMax)
     : '';
   const transferDirection: TransferDirection = isTransfer
     ? input.transferDirection === 'cash_to_digital'
@@ -293,6 +398,8 @@ function buildSanitizedTx(
     categoryName: clampStr(input.categoryName, FIELD_LIMITS.categoryNameMax),
     productId,
     productName,
+    variantId,
+    variantName,
     quantity,
     unitPrice,
     supplier: isPurchase ? clampStr(input.supplier, FIELD_LIMITS.supplierMax) : '',
@@ -319,6 +426,9 @@ function parseFirestoreSaleItems(raw: unknown): SaleLineItem[] {
       const unitCost = Number(it.unitCost || 0);
       return {
         productId: String(it.productId || ''),
+        variantId: String(it.variantId || ''),
+        variantName: String(it.variantName || ''),
+        parentQtyFactor: Number(it.parentQtyFactor ?? 0),
         name: String(it.name || 'Article'),
         unit: String(it.unit || 'pièce'),
         quantity: qty,
@@ -509,6 +619,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
                 salePrice: Number(data.salePrice ?? 0),
                 lowStockThreshold: Number(data.lowStockThreshold ?? 5),
                 active: data.active !== false,
+                variants: parseFirestoreVariants(data.variants),
               };
             });
             list.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
@@ -547,6 +658,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
                 categoryName: String(data.categoryName || ''),
                 productId: String(data.productId || ''),
                 productName: String(data.productName || ''),
+                variantId: String(data.variantId || ''),
+                variantName: String(data.variantName || ''),
                 quantity: Number(data.quantity || 0),
                 unitPrice: Number(data.unitPrice || 0),
                 supplier: String(data.supplier || ''),
@@ -838,6 +951,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         salePrice: clampNonNegativeAmount(input.salePrice),
         lowStockThreshold: Math.max(0, clampQuantity(input.lowStockThreshold)),
         active: input.active !== false,
+        variants: sanitizeProductVariants(input.variants),
       };
 
       if (storageMode === 'cloud' && user) {
@@ -854,6 +968,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             salePrice: item.salePrice,
             lowStockThreshold: item.lowStockThreshold,
             active: item.active,
+            variants: item.variants,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -891,6 +1006,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           clampQuantity(input.lowStockThreshold ?? existing.lowStockThreshold)
         ),
         active: input.active ?? existing.active,
+        variants: sanitizeProductVariants(input.variants ?? existing.variants),
       };
 
       if (storageMode === 'cloud' && user) {
@@ -938,19 +1054,24 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const ownerId = storageMode === 'cloud' && user ? user.uid : 'local';
       const payload = buildSanitizedTx(input, ownerId);
 
-      // Compute atomic stock deltas for sales & linked purchases
-      const stockDeltaMap = new Map<string, { qtyDelta: number; newPurchasePrice?: number }>();
+      // Compute atomic stock deltas for sales (base + variants) & linked purchases
+      const stockMap = new Map<string, StockChangePlan>();
       if (payload.type === 'sale' && payload.status !== 'cancelled' && payload.items) {
         for (const it of payload.items) {
-          if (!it.productId) continue;
-          const prev = stockDeltaMap.get(it.productId)?.qtyDelta || 0;
-          stockDeltaMap.set(it.productId, { qtyDelta: prev - it.quantity });
+          addSaleItemToStockMap(stockMap, it, -1);
         }
       } else if (payload.type === 'purchase' && payload.productId) {
-        stockDeltaMap.set(payload.productId, {
-          qtyDelta: payload.quantity,
-          newPurchasePrice: payload.unitPrice > 0 ? payload.unitPrice : undefined,
-        });
+        const plan = getOrCreateStockPlan(stockMap, payload.productId);
+        if (payload.variantId) {
+          const prev = plan.variantChanges.get(payload.variantId)?.qtyDelta || 0;
+          plan.variantChanges.set(payload.variantId, {
+            qtyDelta: prev + payload.quantity,
+            newPurchasePrice: payload.unitPrice > 0 ? payload.unitPrice : undefined,
+          });
+        } else {
+          plan.parentQtyDelta += payload.quantity;
+          if (payload.unitPrice > 0) plan.newParentPurchasePrice = payload.unitPrice;
+        }
       }
 
       if (storageMode === 'cloud' && user) {
@@ -963,21 +1084,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           });
 
-          for (const [prodId, change] of stockDeltaMap.entries()) {
+          for (const [prodId, plan] of stockMap.entries()) {
             const existingProd = products.find((p) => p.id === prodId);
             if (!existingProd) continue;
-            const nextStock = Math.max(
-              0,
-              Math.round((existingProd.stockQuantity + change.qtyDelta) * 100) / 100
-            );
-            const prodUpdate: Record<string, unknown> = {
-              stockQuantity: nextStock,
+            const applied = applyStockPlanToProduct(existingProd, plan);
+            batch.update(doc(db, 'shops', user.uid, 'products', prodId), {
+              stockQuantity: applied.stockQuantity,
+              purchasePrice: applied.purchasePrice,
+              variants: applied.variants,
               updatedAt: serverTimestamp(),
-            };
-            if (change.newPurchasePrice !== undefined) {
-              prodUpdate.purchasePrice = change.newPurchasePrice;
-            }
-            batch.update(doc(db, 'shops', user.uid, 'products', prodId), prodUpdate);
+            });
           }
 
           await batch.commit();
@@ -989,17 +1105,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           transactions: [{ id, ...payload }, ...prev.transactions],
           products: prev.products.map((p) => {
-            const change = stockDeltaMap.get(p.id);
-            if (!change) return p;
-            return {
-              ...p,
-              stockQuantity: Math.max(
-                0,
-                Math.round((p.stockQuantity + change.qtyDelta) * 100) / 100
-              ),
-              purchasePrice:
-                change.newPurchasePrice !== undefined ? change.newPurchasePrice : p.purchasePrice,
-            };
+            const plan = stockMap.get(p.id);
+            if (!plan) return p;
+            const applied = applyStockPlanToProduct(p, plan);
+            return { ...p, ...applied };
           }),
         }));
       }
@@ -1015,6 +1124,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         {
           ...input,
           productId: input.productId ?? existingTx?.productId,
+          variantId: input.variantId ?? existingTx?.variantId,
+          variantName: input.variantName ?? existingTx?.variantName,
           subtotal: input.subtotal ?? existingTx?.subtotal,
           discount: input.discount ?? existingTx?.discount,
           costTotal: input.costTotal ?? existingTx?.costTotal,
@@ -1028,25 +1139,49 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       );
 
       // Adjust stock if a linked purchase quantity/price was edited
-      const stockDeltaMap = new Map<string, { qtyDelta: number; newPurchasePrice?: number }>();
+      const stockMap = new Map<string, StockChangePlan>();
       if (existingTx && existingTx.type === 'purchase' && payload.type === 'purchase') {
-        if (existingTx.productId && existingTx.productId === payload.productId) {
+        const sameTarget =
+          existingTx.productId === payload.productId &&
+          (existingTx.variantId || '') === (payload.variantId || '');
+        if (sameTarget && payload.productId) {
           const delta = payload.quantity - existingTx.quantity;
           if (delta !== 0 || payload.unitPrice !== existingTx.unitPrice) {
-            stockDeltaMap.set(payload.productId, {
-              qtyDelta: delta,
-              newPurchasePrice: payload.unitPrice > 0 ? payload.unitPrice : undefined,
-            });
+            const plan = getOrCreateStockPlan(stockMap, payload.productId);
+            if (payload.variantId) {
+              plan.variantChanges.set(payload.variantId, {
+                qtyDelta: delta,
+                newPurchasePrice: payload.unitPrice > 0 ? payload.unitPrice : undefined,
+              });
+            } else {
+              plan.parentQtyDelta += delta;
+              if (payload.unitPrice > 0) plan.newParentPurchasePrice = payload.unitPrice;
+            }
           }
         } else {
           if (existingTx.productId) {
-            stockDeltaMap.set(existingTx.productId, { qtyDelta: -existingTx.quantity });
+            const oldPlan = getOrCreateStockPlan(stockMap, existingTx.productId);
+            if (existingTx.variantId) {
+              const prev = oldPlan.variantChanges.get(existingTx.variantId)?.qtyDelta || 0;
+              oldPlan.variantChanges.set(existingTx.variantId, {
+                qtyDelta: prev - existingTx.quantity,
+              });
+            } else {
+              oldPlan.parentQtyDelta -= existingTx.quantity;
+            }
           }
           if (payload.productId) {
-            stockDeltaMap.set(payload.productId, {
-              qtyDelta: payload.quantity,
-              newPurchasePrice: payload.unitPrice > 0 ? payload.unitPrice : undefined,
-            });
+            const newPlan = getOrCreateStockPlan(stockMap, payload.productId);
+            if (payload.variantId) {
+              const prev = newPlan.variantChanges.get(payload.variantId)?.qtyDelta || 0;
+              newPlan.variantChanges.set(payload.variantId, {
+                qtyDelta: prev + payload.quantity,
+                newPurchasePrice: payload.unitPrice > 0 ? payload.unitPrice : undefined,
+              });
+            } else {
+              newPlan.parentQtyDelta += payload.quantity;
+              if (payload.unitPrice > 0) newPlan.newParentPurchasePrice = payload.unitPrice;
+            }
           }
         }
       }
@@ -1068,6 +1203,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             categoryName: payload.categoryName,
             productId: payload.productId,
             productName: payload.productName,
+            variantId: payload.variantId,
+            variantName: payload.variantName,
             quantity: payload.quantity,
             unitPrice: payload.unitPrice,
             supplier: payload.supplier,
@@ -1084,21 +1221,16 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           });
 
-          for (const [prodId, change] of stockDeltaMap.entries()) {
+          for (const [prodId, plan] of stockMap.entries()) {
             const existingProd = products.find((p) => p.id === prodId);
             if (!existingProd) continue;
-            const nextStock = Math.max(
-              0,
-              Math.round((existingProd.stockQuantity + change.qtyDelta) * 100) / 100
-            );
-            const prodUpdate: Record<string, unknown> = {
-              stockQuantity: nextStock,
+            const applied = applyStockPlanToProduct(existingProd, plan);
+            batch.update(doc(db, 'shops', user.uid, 'products', prodId), {
+              stockQuantity: applied.stockQuantity,
+              purchasePrice: applied.purchasePrice,
+              variants: applied.variants,
               updatedAt: serverTimestamp(),
-            };
-            if (change.newPurchasePrice !== undefined) {
-              prodUpdate.purchasePrice = change.newPurchasePrice;
-            }
-            batch.update(doc(db, 'shops', user.uid, 'products', prodId), prodUpdate);
+            });
           }
 
           await batch.commit();
@@ -1110,17 +1242,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           transactions: prev.transactions.map((t) => (t.id === id ? { id, ...payload } : t)),
           products: prev.products.map((p) => {
-            const change = stockDeltaMap.get(p.id);
-            if (!change) return p;
-            return {
-              ...p,
-              stockQuantity: Math.max(
-                0,
-                Math.round((p.stockQuantity + change.qtyDelta) * 100) / 100
-              ),
-              purchasePrice:
-                change.newPurchasePrice !== undefined ? change.newPurchasePrice : p.purchasePrice,
-            };
+            const plan = stockMap.get(p.id);
+            if (!plan) return p;
+            const applied = applyStockPlanToProduct(p, plan);
+            return { ...p, ...applied };
           }),
         }));
       }
@@ -1136,12 +1261,11 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       const cleanReason = clampStr(reason || 'Vente annulée', FIELD_LIMITS.cancelReasonMax);
       const cancelledAt = Date.now();
 
-      // Restore stock atomically for cancelled product sales
-      const restoreMap = new Map<string, number>();
+      // Restore stock atomically for cancelled product/variant sales
+      const stockMap = new Map<string, StockChangePlan>();
       if (existingTx.type === 'sale' && Array.isArray(existingTx.items)) {
         for (const it of existingTx.items) {
-          if (!it.productId) continue;
-          restoreMap.set(it.productId, (restoreMap.get(it.productId) || 0) + it.quantity);
+          addSaleItemToStockMap(stockMap, it, 1);
         }
       }
 
@@ -1156,15 +1280,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           });
 
-          for (const [prodId, qtyToAdd] of restoreMap.entries()) {
+          for (const [prodId, plan] of stockMap.entries()) {
             const existingProd = products.find((p) => p.id === prodId);
             if (!existingProd) continue;
-            const nextStock = Math.max(
-              0,
-              Math.round((existingProd.stockQuantity + qtyToAdd) * 100) / 100
-            );
+            const applied = applyStockPlanToProduct(existingProd, plan);
             batch.update(doc(db, 'shops', user.uid, 'products', prodId), {
-              stockQuantity: nextStock,
+              stockQuantity: applied.stockQuantity,
+              variants: applied.variants,
               updatedAt: serverTimestamp(),
             });
           }
@@ -1182,12 +1304,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               : t
           ),
           products: prev.products.map((p) => {
-            const qtyToAdd = restoreMap.get(p.id);
-            if (!qtyToAdd) return p;
-            return {
-              ...p,
-              stockQuantity: Math.max(0, Math.round((p.stockQuantity + qtyToAdd) * 100) / 100),
-            };
+            const plan = stockMap.get(p.id);
+            if (!plan) return p;
+            const applied = applyStockPlanToProduct(p, plan);
+            return { ...p, ...applied };
           }),
         }));
       }
@@ -1198,16 +1318,20 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const deleteTransaction = useCallback(
     async (id: string) => {
       const existingTx = transactions.find((t) => t.id === id);
-      const stockDeltaMap = new Map<string, number>();
+      const stockMap = new Map<string, StockChangePlan>();
 
       if (existingTx && existingTx.status !== 'cancelled') {
         if (existingTx.type === 'sale' && Array.isArray(existingTx.items)) {
           for (const it of existingTx.items) {
-            if (!it.productId) continue;
-            stockDeltaMap.set(it.productId, (stockDeltaMap.get(it.productId) || 0) + it.quantity);
+            addSaleItemToStockMap(stockMap, it, 1);
           }
         } else if (existingTx.type === 'purchase' && existingTx.productId) {
-          stockDeltaMap.set(existingTx.productId, -existingTx.quantity);
+          const plan = getOrCreateStockPlan(stockMap, existingTx.productId);
+          if (existingTx.variantId) {
+            plan.variantChanges.set(existingTx.variantId, { qtyDelta: -existingTx.quantity });
+          } else {
+            plan.parentQtyDelta -= existingTx.quantity;
+          }
         }
       }
 
@@ -1216,15 +1340,13 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         try {
           const batch = writeBatch(db);
           batch.delete(doc(db, 'shops', user.uid, 'transactions', id));
-          for (const [prodId, qtyDelta] of stockDeltaMap.entries()) {
+          for (const [prodId, plan] of stockMap.entries()) {
             const existingProd = products.find((p) => p.id === prodId);
             if (!existingProd) continue;
-            const nextStock = Math.max(
-              0,
-              Math.round((existingProd.stockQuantity + qtyDelta) * 100) / 100
-            );
+            const applied = applyStockPlanToProduct(existingProd, plan);
             batch.update(doc(db, 'shops', user.uid, 'products', prodId), {
-              stockQuantity: nextStock,
+              stockQuantity: applied.stockQuantity,
+              variants: applied.variants,
               updatedAt: serverTimestamp(),
             });
           }
@@ -1237,12 +1359,10 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           transactions: prev.transactions.filter((t) => t.id !== id),
           products: prev.products.map((p) => {
-            const qtyDelta = stockDeltaMap.get(p.id);
-            if (qtyDelta === undefined) return p;
-            return {
-              ...p,
-              stockQuantity: Math.max(0, Math.round((p.stockQuantity + qtyDelta) * 100) / 100),
-            };
+            const plan = stockMap.get(p.id);
+            if (!plan) return p;
+            const applied = applyStockPlanToProduct(p, plan);
+            return { ...p, ...applied };
           }),
         }));
       }
@@ -1421,6 +1541,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             salePrice: clampNonNegativeAmount(p.salePrice),
             lowStockThreshold: Math.max(0, clampQuantity(p.lowStockThreshold)),
             active: p.active !== false,
+            variants: sanitizeProductVariants(p.variants),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -1491,6 +1612,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               salePrice: clampNonNegativeAmount(p.salePrice || 0),
               lowStockThreshold: Math.max(0, clampQuantity(p.lowStockThreshold || 5)),
               active: p.active !== false,
+              variants: sanitizeProductVariants(p.variants),
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
@@ -1528,6 +1650,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               salePrice: clampNonNegativeAmount(p.salePrice || 0),
               lowStockThreshold: Math.max(0, clampQuantity(p.lowStockThreshold || 5)),
               active: p.active !== false,
+              variants: sanitizeProductVariants(p.variants),
             })),
             ...prev.products,
           ],

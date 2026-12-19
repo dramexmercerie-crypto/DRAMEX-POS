@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
-import { AppPage, ProductItem, SaleLineItem } from '../types';
+import { AppPage, ProductItem, ProductVariant, SaleLineItem } from '../types';
 import {
   evaluateKeypadExpression,
   formatKeypadDisplay,
@@ -36,8 +36,14 @@ function isOperator(ch: string): boolean {
 type CaisseMode = 'keypad' | 'products';
 
 interface CartEntry {
+  key: string;
   product: ProductItem;
+  variant?: ProductVariant;
   quantity: number;
+}
+
+function makeCartKey(productId: string, variantId?: string): string {
+  return variantId ? `${productId}__${variantId}` : productId;
 }
 
 export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
@@ -52,6 +58,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
   const [selectedCat, setSelectedCat] = useState('ALL');
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [discountStr, setDiscountStr] = useState('');
+  const [pickerProductId, setPickerProductId] = useState<string | null>(null);
 
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -75,7 +82,10 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
   const cartSubtotal = useMemo(
     () =>
       Math.round(
-        cart.reduce((sum, entry) => sum + entry.product.salePrice * entry.quantity, 0)
+        cart.reduce(
+          (sum, entry) => sum + (entry.variant?.salePrice ?? entry.product.salePrice) * entry.quantity,
+          0
+        )
       ),
     [cart]
   );
@@ -83,7 +93,11 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
   const cartCostTotal = useMemo(
     () =>
       Math.round(
-        cart.reduce((sum, entry) => sum + entry.product.purchasePrice * entry.quantity, 0)
+        cart.reduce(
+          (sum, entry) =>
+            sum + (entry.variant?.purchasePrice ?? entry.product.purchasePrice) * entry.quantity,
+          0
+        )
       ),
     [cart]
   );
@@ -99,19 +113,36 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
   );
 
   const saleLineItems = useMemo<SaleLineItem[]>(() => {
-    return cart.map((entry) => ({
-      productId: entry.product.id,
-      name: entry.product.name,
-      unit: entry.product.unit || 'pièce',
-      quantity: Math.round(entry.quantity * 100) / 100,
-      unitPrice: entry.product.salePrice,
-      unitCost: entry.product.purchasePrice,
-      lineTotal: Math.round(entry.product.salePrice * entry.quantity),
-      lineCost: Math.round(entry.product.purchasePrice * entry.quantity),
-    }));
+    return cart.map((entry) => {
+      const unitPrice = entry.variant?.salePrice ?? entry.product.salePrice;
+      const unitCost = entry.variant?.purchasePrice ?? entry.product.purchasePrice;
+      const qty = Math.round(entry.quantity * 100) / 100;
+      return {
+        productId: entry.product.id,
+        ...(entry.variant
+          ? {
+              variantId: entry.variant.id,
+              variantName: entry.variant.name,
+              parentQtyFactor: entry.variant.parentQtyFactor || 0,
+            }
+          : {}),
+        name: entry.variant ? `${entry.product.name} (${entry.variant.name})` : entry.product.name,
+        unit: entry.product.unit || 'pièce',
+        quantity: qty,
+        unitPrice,
+        unitCost,
+        lineTotal: Math.round(unitPrice * qty),
+        lineCost: Math.round(unitCost * qty),
+      };
+    });
   }, [cart]);
 
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
+
+  const pickerProduct = useMemo(
+    () => (pickerProductId ? activeProducts.find((p) => p.id === pickerProductId) || null : null),
+    [activeProducts, pickerProductId]
+  );
 
   const productCategories = useMemo(() => {
     const set = new Set<string>();
@@ -126,21 +157,27 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
     return activeProducts.filter((p) => {
       if (selectedCat !== 'ALL' && p.category !== selectedCat) return false;
       if (q) {
-        const hay = `${p.name} ${p.category} ${p.unit}`.toLowerCase();
+        const variantsText = (p.variants || []).map((v) => v.name).join(' ');
+        const hay = `${p.name} ${p.category} ${p.unit} ${variantsText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
   }, [activeProducts, productSearch, selectedCat]);
 
-  const getCartQty = (productId: string) =>
-    cart.find((c) => c.product.id === productId)?.quantity || 0;
+  const getCartQtyByKey = (key: string) => cart.find((c) => c.key === key)?.quantity || 0;
 
-  const addToCart = (product: ProductItem) => {
+  const getTotalProductQtyInCart = (productId: string) =>
+    cart
+      .filter((c) => c.product.id === productId)
+      .reduce((sum, c) => Math.round((sum + c.quantity) * 100) / 100, 0);
+
+  const addToCart = (product: ProductItem, variant?: ProductVariant) => {
+    const key = makeCartKey(product.id, variant?.id);
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.product.id === product.id);
+      const idx = prev.findIndex((c) => c.key === key);
       if (idx === -1) {
-        return [...prev, { product, quantity: 1 }];
+        return [...prev, { key, product, variant, quantity: 1 }];
       }
       return prev.map((c, i) =>
         i === idx ? { ...c, quantity: Math.round((c.quantity + 1) * 100) / 100 } : c
@@ -148,13 +185,11 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
     });
   };
 
-  const changeCartQty = (productId: string, delta: number) => {
+  const changeCartQtyByKey = (key: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((c) =>
-          c.product.id === productId
-            ? { ...c, quantity: Math.round((c.quantity + delta) * 100) / 100 }
-            : c
+          c.key === key ? { ...c, quantity: Math.round((c.quantity + delta) * 100) / 100 } : c
         )
         .filter((c) => c.quantity > 0)
     );
@@ -621,8 +656,21 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {filteredProducts.map((p) => {
-                    const qtyInCart = getCartQty(p.id);
+                    const hasVariants = Array.isArray(p.variants) && p.variants.length > 0;
+                    const qtyInCart = getTotalProductQtyInCart(p.id);
                     const isOut = p.stockQuantity <= 0;
+                    const minPrice = hasVariants
+                      ? Math.min(p.salePrice, ...p.variants!.map((v) => v.salePrice))
+                      : p.salePrice;
+
+                    const handleCardTap = () => {
+                      if (hasVariants) {
+                        setPickerProductId(p.id);
+                      } else {
+                        addToCart(p);
+                      }
+                    };
+
                     return (
                       <div
                         key={p.id}
@@ -634,7 +682,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
                       >
                         <button
                           type="button"
-                          onClick={() => addToCart(p)}
+                          onClick={handleCardTap}
                           className="text-left w-full"
                         >
                           <div className="flex items-center gap-2">
@@ -664,20 +712,37 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
                               </p>
                             </div>
                           </div>
-                          <p className="mt-2 text-sm font-bold text-[#006B68] tabular-nums">
-                            {formatMoney(p.salePrice, settings.currency, true)}
-                            <span className="text-[10px] font-medium text-slate-500">
-                              {' '}
-                              / {p.unit}
-                            </span>
-                          </p>
+                          <div className="mt-2 flex items-baseline justify-between gap-1">
+                            <p className="text-sm font-bold text-[#006B68] tabular-nums truncate">
+                              {hasVariants ? 'dès ' : ''}
+                              {formatMoney(minPrice, settings.currency, true)}
+                              <span className="text-[10px] font-medium text-slate-500">
+                                {' '}
+                                / {p.unit}
+                              </span>
+                            </p>
+                          </div>
                         </button>
 
-                        {qtyInCart > 0 ? (
+                        {hasVariants ? (
+                          <button
+                            type="button"
+                            onClick={() => setPickerProductId(p.id)}
+                            className={`mt-2 w-full h-9 rounded-xl text-xs font-bold flex items-center justify-center gap-1 ${
+                              qtyInCart > 0
+                                ? 'bg-[#006B68] text-white'
+                                : 'bg-[#F4F7FA] hover:bg-[#E2ECEB] text-[#005B58]'
+                            }`}
+                          >
+                            {qtyInCart > 0
+                              ? `${formatQuantityFr(qtyInCart)} au panier · Modifier`
+                              : `${p.variants!.length + 1} choix`}
+                          </button>
+                        ) : qtyInCart > 0 ? (
                           <div className="mt-2 flex items-center justify-between gap-1 bg-white rounded-xl border border-[#006B68]/30 p-1">
                             <button
                               type="button"
-                              onClick={() => changeCartQty(p.id, -1)}
+                              onClick={() => changeCartQtyByKey(p.id, -1)}
                               aria-label="Retirer 1"
                               className="w-8 h-8 rounded-lg bg-[#F4F7FA] hover:bg-slate-200 text-[#0E2B2E] flex items-center justify-center"
                             >
@@ -688,7 +753,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
                             </span>
                             <button
                               type="button"
-                              onClick={() => changeCartQty(p.id, 1)}
+                              onClick={() => changeCartQtyByKey(p.id, 1)}
                               aria-label="Ajouter 1"
                               className="w-8 h-8 rounded-lg bg-[#006B68] text-white flex items-center justify-center"
                             >
@@ -769,6 +834,186 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
           </div>
         )}
       </div>
+
+      {/* Variant Picker Bottom Sheet */}
+      {pickerProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setPickerProductId(null)}
+        >
+          <div
+            className="w-full sm:max-w-md bg-white rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 shadow-xl max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4 sm:hidden" />
+
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-12 h-12 rounded-xl bg-[#F4F7FA] overflow-hidden flex items-center justify-center shrink-0">
+                  {pickerProduct.photoDataUrl ? (
+                    <img
+                      src={pickerProduct.photoDataUrl}
+                      alt={pickerProduct.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Package className="w-6 h-6 text-[#006B68]/45" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-[#0E2B2E] truncate">
+                    {pickerProduct.name}
+                  </h2>
+                  <p className="text-xs text-slate-500 tabular-nums">
+                    Stock : {formatQuantityFr(pickerProduct.stockQuantity)} {pickerProduct.unit}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerProductId(null)}
+                aria-label="Fermer"
+                className="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {/* Base Product Option */}
+              {(() => {
+                const baseKey = makeCartKey(pickerProduct.id);
+                const baseQty = getCartQtyByKey(baseKey);
+                return (
+                  <div
+                    className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
+                      baseQty > 0
+                        ? 'border-[#006B68] bg-[#F1F9F8]'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#0E2B2E]">
+                        Standard ({pickerProduct.unit})
+                      </p>
+                      <p className="text-xs font-bold text-[#006B68] tabular-nums mt-0.5">
+                        {formatMoney(pickerProduct.salePrice, settings.currency)}
+                      </p>
+                    </div>
+                    {baseQty > 0 ? (
+                      <div className="flex items-center gap-1.5 bg-white rounded-xl border border-[#006B68]/30 p-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => changeCartQtyByKey(baseKey, -1)}
+                          aria-label="Retirer 1"
+                          className="w-9 h-9 rounded-lg bg-[#F4F7FA] text-[#0E2B2E] flex items-center justify-center"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <span className="w-7 text-center text-sm font-bold text-[#0E2B2E] tabular-nums">
+                          {formatQuantityFr(baseQty)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => changeCartQtyByKey(baseKey, 1)}
+                          aria-label="Ajouter 1"
+                          className="w-9 h-9 rounded-lg bg-[#006B68] text-white flex items-center justify-center"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => addToCart(pickerProduct)}
+                        className="h-10 px-4 rounded-xl bg-[#F4F7FA] hover:bg-[#E2ECEB] text-[#005B58] text-xs font-bold shrink-0"
+                      >
+                        + Ajouter
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Variants */}
+              {(pickerProduct.variants || []).map((v) => {
+                const vKey = makeCartKey(pickerProduct.id, v.id);
+                const vQty = getCartQtyByKey(vKey);
+                const factor = v.parentQtyFactor && v.parentQtyFactor > 0 ? v.parentQtyFactor : 0;
+                const avail =
+                  factor > 0
+                    ? Math.floor((pickerProduct.stockQuantity / factor) * 100) / 100
+                    : v.stockQuantity;
+                const isOut = avail <= 0;
+
+                return (
+                  <div
+                    key={v.id}
+                    className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
+                      vQty > 0 ? 'border-[#006B68] bg-[#F1F9F8]' : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#0E2B2E] truncate">{v.name}</p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-xs tabular-nums">
+                        <span className="font-bold text-[#006B68]">
+                          {formatMoney(v.salePrice, settings.currency)}
+                        </span>
+                        <span className={isOut ? 'text-rose-600 font-semibold' : 'text-slate-500'}>
+                          {factor > 0
+                            ? `−${formatQuantityFr(factor)} ${pickerProduct.unit}`
+                            : isOut
+                              ? 'Rupture'
+                              : `Stock : ${formatQuantityFr(v.stockQuantity)}`}
+                        </span>
+                      </div>
+                    </div>
+                    {vQty > 0 ? (
+                      <div className="flex items-center gap-1.5 bg-white rounded-xl border border-[#006B68]/30 p-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => changeCartQtyByKey(vKey, -1)}
+                          aria-label="Retirer 1"
+                          className="w-9 h-9 rounded-lg bg-[#F4F7FA] text-[#0E2B2E] flex items-center justify-center"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <span className="w-7 text-center text-sm font-bold text-[#0E2B2E] tabular-nums">
+                          {formatQuantityFr(vQty)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => changeCartQtyByKey(vKey, 1)}
+                          aria-label="Ajouter 1"
+                          className="w-9 h-9 rounded-lg bg-[#006B68] text-white flex items-center justify-center"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => addToCart(pickerProduct, v)}
+                        className="h-10 px-4 rounded-xl bg-[#F4F7FA] hover:bg-[#E2ECEB] text-[#005B58] text-xs font-bold shrink-0"
+                      >
+                        + Ajouter
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPickerProductId(null)}
+              className="mt-5 w-full h-12 rounded-full cta-orange-active text-white font-bold text-sm"
+            >
+              Terminé
+            </button>
+          </div>
+        </div>
+      )}
 
       <PaymentSheetModal
         open={paymentOpen}

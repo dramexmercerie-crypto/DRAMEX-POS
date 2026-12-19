@@ -23,6 +23,7 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
 
   const [selectedProductId, setSelectedProductId] = useState<string>('');
+  const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [productName, setProductName] = useState('');
   const [createInCatalog, setCreateInCatalog] = useState(false);
   const [newSalePriceStr, setNewSalePriceStr] = useState('');
@@ -40,6 +41,19 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
   const selectedProduct = useMemo(
     () => activeProducts.find((p) => p.id === selectedProductId) || null,
     [activeProducts, selectedProductId]
+  );
+
+  const ownStockVariants = useMemo(
+    () =>
+      (selectedProduct?.variants || []).filter(
+        (v) => !v.parentQtyFactor || v.parentQtyFactor <= 0
+      ),
+    [selectedProduct]
+  );
+
+  const selectedVariant = useMemo(
+    () => ownStockVariants.find((v) => v.id === selectedVariantId) || null,
+    [ownStockVariants, selectedVariantId]
   );
 
   const qty = Math.max(0.01, Number(quantityStr.replace(',', '.')) || 0);
@@ -63,6 +77,7 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
 
   const handleSelectCatalogProduct = (prodId: string) => {
     setSelectedProductId(prodId);
+    setSelectedVariantId('');
     setManualTotalStr('');
     if (!prodId) return;
     const prod = activeProducts.find((p) => p.id === prodId);
@@ -75,9 +90,24 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const handleSelectVariant = (varId: string) => {
+    setSelectedVariantId(varId);
+    setManualTotalStr('');
+    if (!selectedProduct) return;
+    if (!varId) {
+      setUnitPriceStr(selectedProduct.purchasePrice > 0 ? String(selectedProduct.purchasePrice) : '');
+      return;
+    }
+    const v = ownStockVariants.find((item) => item.id === varId);
+    if (v && v.purchasePrice > 0) {
+      setUnitPriceStr(String(v.purchasePrice));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = selectedProduct ? selectedProduct.name : productName.trim();
+    const baseName = selectedProduct ? selectedProduct.name : productName.trim();
+    const cleanName = selectedVariant ? `${baseName} (${selectedVariant.name})` : baseName;
     if (!cleanName) {
       setErrorMsg('Sélectionnez ou saisissez le nom du produit.');
       return;
@@ -124,6 +154,12 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
         transferDirection: 'none',
         productId: linkedProductId,
         productName: cleanName,
+        ...(selectedVariant
+          ? {
+              variantId: selectedVariant.id,
+              variantName: selectedVariant.name,
+            }
+          : {}),
         quantity: qty,
         unitPrice: effectiveUnit,
         supplier: supplier.trim(),
@@ -133,6 +169,7 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
       });
 
       setSelectedProductId('');
+      setSelectedVariantId('');
       setProductName('');
       setCreateInCatalog(false);
       setNewSalePriceStr('');
@@ -231,6 +268,29 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
               </div>
             )}
 
+            {selectedProduct && ownStockVariants.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Variante (facultatif)
+                </label>
+                <select
+                  value={selectedVariantId}
+                  onChange={(e) => handleSelectVariant(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#0E2B2E] focus:outline-none focus:border-[#006B68]"
+                >
+                  <option value="">
+                    Standard (stock : {formatQuantityFr(selectedProduct.stockQuantity)}{' '}
+                    {selectedProduct.unit})
+                  </option>
+                  {ownStockVariants.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} (stock : {formatQuantityFr(v.stockQuantity)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {!selectedProduct && (
               <div className="space-y-2.5">
                 <div>
@@ -319,7 +379,12 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
               <div className="rounded-xl bg-[#EAF5F3] border border-[#C3DFDB] px-3.5 py-2 text-xs text-[#005B58] tabular-nums">
                 Stock après achat :{' '}
                 <strong>
-                  {formatQuantityFr(selectedProduct.stockQuantity + qty)} {selectedProduct.unit}
+                  {formatQuantityFr(
+                    (selectedVariant ? selectedVariant.stockQuantity : selectedProduct.stockQuantity) +
+                      qty
+                  )}{' '}
+                  {selectedProduct.unit}
+                  {selectedVariant ? ` (${selectedVariant.name})` : ''}
                 </strong>
               </div>
             )}
