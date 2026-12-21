@@ -12,8 +12,8 @@ import { AppPage } from '../types';
 import {
   computePeriodReport,
   formatMoney,
-  formatNumberFr,
   formatQuantityFr,
+  formatSaleItemUnit,
   getMonthRange,
   getTodayStr,
   getWeekRange,
@@ -31,6 +31,7 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [customStart, setCustomStart] = useState(getMonthRange().start);
   const [customEnd, setCustomEnd] = useState(getTodayStr());
+  const [selectedDayStr, setSelectedDayStr] = useState<string | null>(null);
 
   const { startDate, endDate } = useMemo(() => {
     const today = getTodayStr();
@@ -76,6 +77,11 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
     }
     return max > 0 ? max : 1;
   }, [report.dailySeries]);
+
+  const activeDayPoint = useMemo(() => {
+    if (!selectedDayStr) return null;
+    return report.dailySeries.find((pt) => pt.dateStr === selectedDayStr) || null;
+  }, [report.dailySeries, selectedDayStr]);
 
   const moneyDisplay = (val: number, compact = false) =>
     hideBalances ? '•••• F' : formatMoney(val, settings.currency, compact);
@@ -363,10 +369,17 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
 
           {/* 3. Sales & Profit Evolution Chart */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="text-sm font-bold text-[#0E2B2E]">
-                Graphique des ventes et des bénéfices
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 className="text-sm font-bold text-[#0E2B2E]">
+                  Graphique des ventes et des bénéfices
+                </h2>
+                {report.dailySeries.length > 6 && (
+                  <p className="text-[11px] text-slate-400 mt-0.5 sm:hidden">
+                    Faites glisser horizontalement pour voir toutes les dates
+                  </p>
+                )}
+              </div>
               <div className="flex items-center gap-4 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-xs bg-[#006B68]" /> Ventes
@@ -377,44 +390,155 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
               </div>
             </div>
 
+            {/* Selected day quick readout (mobile tap-friendly) */}
+            {activeDayPoint && (
+              <div className="mb-3 rounded-xl bg-[#F4F7FA] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                <span className="font-bold text-[#0E2B2E]">{activeDayPoint.label}</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-[#006B68] font-semibold">
+                    Ventes : {moneyDisplay(activeDayPoint.sales, true)}
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      activeDayPoint.profit >= 0 ? 'text-amber-700' : 'text-rose-600'
+                    }`}
+                  >
+                    Bénéfice : {moneyDisplay(activeDayPoint.profit, true)}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {report.dailySeries.length === 0 ? (
               <p className="text-sm text-slate-500 py-8 text-center">
                 Aucune donnée sur cette période.
               </p>
             ) : (
-              <div className="overflow-x-auto pb-2">
-                <div
-                  className="flex items-end gap-2 h-44 pt-4"
-                  style={{ minWidth: Math.max(320, report.dailySeries.length * 36) }}
-                >
-                  {report.dailySeries.map((pt) => {
-                    const salesH = Math.round((pt.sales / maxDailyValue) * 120);
-                    const profitPositive = Math.max(0, pt.profit);
-                    const profitH = Math.round((profitPositive / maxDailyValue) * 120);
-                    return (
+              (() => {
+                const isFewPoints = report.dailySeries.length <= 3;
+                const chartHeightPx = 140;
+                const hasAnyActivity = report.dailySeries.some(
+                  (pt) => pt.sales > 0 || pt.profit !== 0
+                );
+
+                return (
+                  <div className="flex items-stretch gap-2">
+                    {/* Left Y-axis ticks */}
+                    <div
+                      className="shrink-0 flex flex-col justify-between text-right pr-1 pb-6 pt-5 text-[10px] text-slate-400 tabular-nums select-none"
+                      aria-hidden="true"
+                    >
+                      <span>{hideBalances ? '•••' : hasAnyActivity ? moneyDisplay(maxDailyValue, true) : '0 F'}</span>
+                      <span>
+                        {hideBalances
+                          ? '•••'
+                          : hasAnyActivity
+                            ? moneyDisplay(Math.round(maxDailyValue / 2), true)
+                            : ''}
+                      </span>
+                      <span>{hideBalances ? '•••' : '0 F'}</span>
+                    </div>
+
+                    {/* Horizontally scrollable bars container */}
+                    <div className="flex-1 min-w-0 overflow-x-auto pb-2">
                       <div
-                        key={pt.dateStr}
-                        className="flex-1 flex flex-col items-center justify-end gap-1.5 min-w-[28px]"
-                        title={`${pt.label} · Ventes : ${formatNumberFr(pt.sales)} · Bénéfice : ${formatNumberFr(pt.profit)}`}
+                        className={`relative flex items-end pt-6 pb-1 ${
+                          isFewPoints ? 'justify-center gap-8 sm:gap-12 w-full' : 'gap-2.5'
+                        }`}
+                        style={
+                          isFewPoints
+                            ? { minWidth: 220 }
+                            : { minWidth: Math.max(300, report.dailySeries.length * 54) }
+                        }
                       >
-                        <div className="w-full flex items-end justify-center gap-1 h-[124px]">
-                          <div
-                            className="w-2.5 sm:w-3.5 rounded-t-md bg-[#006B68] transition-all"
-                            style={{ height: `${pt.sales > 0 ? Math.max(4, salesH) : 0}px` }}
-                          />
-                          <div
-                            className="w-2.5 sm:w-3.5 rounded-t-md bg-[#FF9500] transition-all"
-                            style={{ height: `${profitPositive > 0 ? Math.max(4, profitH) : 0}px` }}
-                          />
+                        {/* Baseline & horizontal reference lines */}
+                        <div className="pointer-events-none absolute inset-x-0 top-6 h-[140px] flex flex-col justify-between">
+                          <div className="border-t border-dashed border-slate-200/80 w-full" />
+                          <div className="border-t border-dashed border-slate-200/80 w-full" />
+                          <div className="border-t border-slate-300 w-full" />
                         </div>
-                        <span className="text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
-                          {pt.label}
-                        </span>
+
+                        {report.dailySeries.map((pt) => {
+                          const salesH =
+                            pt.sales > 0
+                              ? Math.max(6, Math.round((pt.sales / maxDailyValue) * chartHeightPx))
+                              : 0;
+                          const profitPositive = Math.max(0, pt.profit);
+                          const profitH =
+                            profitPositive > 0
+                              ? Math.max(
+                                  6,
+                                  Math.round((profitPositive / maxDailyValue) * chartHeightPx)
+                                )
+                              : 0;
+                          const isSelected = selectedDayStr === pt.dateStr;
+
+                          return (
+                            <button
+                              key={pt.dateStr}
+                              type="button"
+                              onClick={() =>
+                                setSelectedDayStr((prev) => (prev === pt.dateStr ? null : pt.dateStr))
+                              }
+                              className={`relative z-10 flex flex-col items-center justify-end gap-1.5 rounded-xl px-1 transition-colors ${
+                                isFewPoints ? 'min-w-[96px]' : 'flex-1 min-w-[44px]'
+                              } ${isSelected ? 'bg-[#EAF5F3]/80' : 'hover:bg-slate-50/80'}`}
+                              title={`${pt.label} · Ventes : ${moneyDisplay(pt.sales)} · Bénéfice : ${moneyDisplay(pt.profit)}`}
+                            >
+                              <div
+                                className={`w-full flex items-end justify-center ${
+                                  isFewPoints ? 'gap-2.5' : 'gap-1'
+                                }`}
+                                style={{ height: `${chartHeightPx}px` }}
+                              >
+                                <div className="flex flex-col items-center justify-end h-full">
+                                  {isFewPoints && pt.sales > 0 && (
+                                    <span className="text-[10px] font-bold text-[#006B68] tabular-nums whitespace-nowrap mb-1">
+                                      {moneyDisplay(pt.sales, true)}
+                                    </span>
+                                  )}
+                                  <div
+                                    className={`${
+                                      isFewPoints ? 'w-9 sm:w-11' : 'w-3 sm:w-3.5'
+                                    } rounded-t-md bg-[#006B68] transition-all`}
+                                    style={{ height: `${salesH}px` }}
+                                  />
+                                </div>
+                                <div className="flex flex-col items-center justify-end h-full">
+                                  {isFewPoints && pt.profit !== 0 && (
+                                    <span
+                                      className={`text-[10px] font-bold tabular-nums whitespace-nowrap mb-1 ${
+                                        pt.profit >= 0 ? 'text-amber-700' : 'text-rose-600'
+                                      }`}
+                                    >
+                                      {moneyDisplay(pt.profit, true)}
+                                    </span>
+                                  )}
+                                  <div
+                                    className={`${
+                                      isFewPoints ? 'w-9 sm:w-11' : 'w-3 sm:w-3.5'
+                                    } rounded-t-md bg-[#FF9500] transition-all`}
+                                    style={{ height: `${profitH}px` }}
+                                  />
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[10px] tabular-nums whitespace-nowrap ${
+                                  isSelected
+                                    ? 'font-bold text-[#006B68]'
+                                    : 'text-slate-500 font-medium'
+                                }`}
+                              >
+                                {pt.label}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                    </div>
+                  </div>
+                );
+              })()
             )}
           </div>
 
@@ -433,27 +557,35 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {report.topSellingProducts.map((p, idx) => (
-                    <div
-                      key={p.productId}
-                      className="py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-5 h-5 rounded-md bg-[#F4F7FA] text-[#005B58] font-bold flex items-center justify-center shrink-0 tabular-nums">
-                          {idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-[#0E2B2E] truncate">{p.name}</p>
-                          <p className="text-[11px] text-slate-500 tabular-nums">
-                            {formatQuantityFr(p.quantitySold)} {p.unit}
-                          </p>
+                  {report.topSellingProducts.map((p, idx) => {
+                    const unitLabel = formatSaleItemUnit(
+                      { unit: p.unit, isVariant: p.isVariant },
+                      p.quantitySold
+                    );
+                    return (
+                      <div
+                        key={p.productId}
+                        className="py-2.5 flex items-start justify-between gap-2.5 text-xs"
+                      >
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <span className="w-5 h-5 mt-0.5 rounded-md bg-[#F4F7FA] text-[#005B58] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-[#0E2B2E] break-words leading-snug">
+                              {p.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                              {formatQuantityFr(p.quantitySold)} {unitLabel}
+                            </p>
+                          </div>
                         </div>
+                        <span className="font-bold text-[#0E2B2E] tabular-nums shrink-0 mt-0.5">
+                          {moneyDisplay(p.revenue, true)}
+                        </span>
                       </div>
-                      <span className="font-bold text-[#0E2B2E] tabular-nums shrink-0">
-                        {moneyDisplay(p.revenue, true)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -471,32 +603,41 @@ export const RapportsPage: React.FC<RapportsPageProps> = ({ onNavigate }) => {
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {report.mostProfitableProducts.map((p, idx) => (
-                    <div
-                      key={p.productId}
-                      className="py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-5 h-5 rounded-md bg-emerald-50 text-emerald-700 font-bold flex items-center justify-center shrink-0 tabular-nums">
-                          {idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-[#0E2B2E] truncate">{p.name}</p>
-                          <p className="text-[11px] text-slate-500 tabular-nums">
-                            CA : {moneyDisplay(p.revenue, true)}
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={`font-bold tabular-nums shrink-0 ${
-                          p.profit >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                        }`}
+                  {report.mostProfitableProducts.map((p, idx) => {
+                    const unitLabel = formatSaleItemUnit(
+                      { unit: p.unit, isVariant: p.isVariant },
+                      p.quantitySold
+                    );
+                    return (
+                      <div
+                        key={p.productId}
+                        className="py-2.5 flex items-start justify-between gap-2.5 text-xs"
                       >
-                        {p.profit >= 0 ? '+' : ''}
-                        {moneyDisplay(p.profit, true)}
-                      </span>
-                    </div>
-                  ))}
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <span className="w-5 h-5 mt-0.5 rounded-md bg-emerald-50 text-emerald-700 font-bold flex items-center justify-center shrink-0 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-[#0E2B2E] break-words leading-snug">
+                              {p.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                              {formatQuantityFr(p.quantitySold)} {unitLabel} · CA :{' '}
+                              {moneyDisplay(p.revenue, true)}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`font-bold tabular-nums shrink-0 mt-0.5 ${
+                            p.profit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {p.profit >= 0 ? '+' : ''}
+                          {moneyDisplay(p.profit, true)}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -85,6 +85,15 @@ function clampNonNegativeAmount(value: number): number {
   return Math.min(Math.round(value), FIELD_LIMITS.maxAmount);
 }
 
+/**
+ * Preserves up to 4 decimal places for internal unit costs (e.g. 6500 / 200 = 32.5 FCFA)
+ * so COGS calculations stay exact without rounding drift.
+ */
+function clampUnitCost(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(Math.round(value * 10000) / 10000, FIELD_LIMITS.maxAmount);
+}
+
 function clampQuantity(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return Math.min(Math.round(value * 100) / 100, FIELD_LIMITS.maxQuantity);
@@ -230,7 +239,7 @@ function sanitizeProductVariants(variants: ProductVariant[] | undefined): Produc
     .map((v) => ({
       id: clampSafeId(v.id) || makeSafeId('var'),
       name: clampStr(v.name, FIELD_LIMITS.variantNameMax),
-      purchasePrice: clampNonNegativeAmount(v.purchasePrice),
+      purchasePrice: clampUnitCost(v.purchasePrice),
       salePrice: clampNonNegativeAmount(v.salePrice),
       stockQuantity: Math.max(0, clampQuantity(v.stockQuantity)),
       parentQtyFactor:
@@ -317,7 +326,7 @@ function sanitizeSaleItems(items: SaleLineItem[] | undefined): SaleLineItem[] {
   return items.slice(0, FIELD_LIMITS.maxItemsPerSale).map((it) => {
     const qty = clampQuantity(it.quantity);
     const unitPrice = clampNonNegativeAmount(it.unitPrice);
-    const unitCost = clampNonNegativeAmount(it.unitCost);
+    const unitCost = clampUnitCost(it.unitCost);
     const factor =
       it.parentQtyFactor && Number.isFinite(it.parentQtyFactor) && it.parentQtyFactor > 0
         ? Math.min(Math.round(it.parentQtyFactor * 1000) / 1000, FIELD_LIMITS.maxQuantity)
@@ -333,7 +342,7 @@ function sanitizeSaleItems(items: SaleLineItem[] | undefined): SaleLineItem[] {
       unitPrice,
       unitCost,
       lineTotal: Math.round(qty * unitPrice),
-      lineCost: Math.round(qty * unitCost),
+      lineCost: Math.round(qty * unitCost * 100) / 100,
     };
   });
 }
@@ -351,7 +360,7 @@ function buildSanitizedTx(
   const isSale = input.type === 'sale';
 
   const quantity = isPurchase ? Math.max(0.01, clampQuantity(input.quantity || 1)) : 0;
-  const unitPrice = isPurchase ? Math.max(1, clampAmount(input.unitPrice || amount)) : 0;
+  const unitPrice = isPurchase ? Math.max(0.0001, clampUnitCost(input.unitPrice || amount / quantity)) : 0;
   const productId = isPurchase ? clampSafeId(input.productId) : '';
   const productName = isPurchase
     ? clampStr(input.productName || 'Article', FIELD_LIMITS.productNameMax) || 'Article'
@@ -947,7 +956,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         photoDataUrl: photo,
         stockQuantity: Math.max(0, clampQuantity(input.stockQuantity)),
         unit: clampStr(input.unit, FIELD_LIMITS.unitMax) || 'pièce',
-        purchasePrice: clampNonNegativeAmount(input.purchasePrice),
+        purchasePrice: clampUnitCost(input.purchasePrice),
         salePrice: clampNonNegativeAmount(input.salePrice),
         lowStockThreshold: Math.max(0, clampQuantity(input.lowStockThreshold)),
         active: input.active !== false,
@@ -999,7 +1008,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         ),
         stockQuantity: Math.max(0, clampQuantity(input.stockQuantity ?? existing.stockQuantity)),
         unit: clampStr(input.unit ?? existing.unit, FIELD_LIMITS.unitMax) || 'pièce',
-        purchasePrice: clampNonNegativeAmount(input.purchasePrice ?? existing.purchasePrice),
+        purchasePrice: clampUnitCost(input.purchasePrice ?? existing.purchasePrice),
         salePrice: clampNonNegativeAmount(input.salePrice ?? existing.salePrice),
         lowStockThreshold: Math.max(
           0,
@@ -1537,7 +1546,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
             photoDataUrl: (p.photoDataUrl || '').slice(0, FIELD_LIMITS.photoDataUrlMax),
             stockQuantity: Math.max(0, clampQuantity(p.stockQuantity)),
             unit: clampStr(p.unit, FIELD_LIMITS.unitMax) || 'pièce',
-            purchasePrice: clampNonNegativeAmount(p.purchasePrice),
+            purchasePrice: clampUnitCost(p.purchasePrice),
             salePrice: clampNonNegativeAmount(p.salePrice),
             lowStockThreshold: Math.max(0, clampQuantity(p.lowStockThreshold)),
             active: p.active !== false,
@@ -1608,7 +1617,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               photoDataUrl: (p.photoDataUrl || '').slice(0, FIELD_LIMITS.photoDataUrlMax),
               stockQuantity: Math.max(0, clampQuantity(p.stockQuantity || 0)),
               unit: clampStr(p.unit, FIELD_LIMITS.unitMax) || 'pièce',
-              purchasePrice: clampNonNegativeAmount(p.purchasePrice || 0),
+              purchasePrice: clampUnitCost(p.purchasePrice || 0),
               salePrice: clampNonNegativeAmount(p.salePrice || 0),
               lowStockThreshold: Math.max(0, clampQuantity(p.lowStockThreshold || 5)),
               active: p.active !== false,
@@ -1646,7 +1655,7 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
               photoDataUrl: (p.photoDataUrl || '').slice(0, FIELD_LIMITS.photoDataUrlMax),
               stockQuantity: Math.max(0, clampQuantity(p.stockQuantity || 0)),
               unit: clampStr(p.unit, FIELD_LIMITS.unitMax) || 'pièce',
-              purchasePrice: clampNonNegativeAmount(p.purchasePrice || 0),
+              purchasePrice: clampUnitCost(p.purchasePrice || 0),
               salePrice: clampNonNegativeAmount(p.salePrice || 0),
               lowStockThreshold: Math.max(0, clampQuantity(p.lowStockThreshold || 5)),
               active: p.active !== false,

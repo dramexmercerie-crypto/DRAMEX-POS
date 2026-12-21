@@ -25,6 +25,8 @@ import {
   formatKeypadDisplay,
   formatMoney,
   formatQuantityFr,
+  formatSaleItemUnit,
+  formatUnitPriceFr,
   getTodayStr,
 } from '../utils/finance';
 
@@ -163,10 +165,10 @@ export const PaymentSheetModal: React.FC<PaymentSheetModalProps> = ({
             {items!.map((it) => (
               <div
                 key={it.variantId ? `${it.productId}__${it.variantId}` : it.productId}
-                className="flex items-center justify-between text-xs text-[#0E2B2E] gap-2"
+                className="flex items-start justify-between text-xs text-[#0E2B2E] gap-2"
               >
-                <span className="truncate">
-                  {formatQuantityFr(it.quantity)} {it.unit} · {it.name}
+                <span className="break-words leading-snug min-w-0 flex-1">
+                  {formatQuantityFr(it.quantity)} {formatSaleItemUnit(it, it.quantity)} · {it.name}
                 </span>
                 <span className="font-semibold tabular-nums shrink-0">
                   {formatMoney(it.lineTotal, settings.currency, true)}
@@ -553,6 +555,7 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
   const [productName, setProductName] = useState('');
   const [quantityStr, setQuantityStr] = useState('');
   const [unitPriceStr, setUnitPriceStr] = useState('');
+  const [manualTotalStr, setManualTotalStr] = useState('');
   const [supplier, setSupplier] = useState('');
   const [transferDirection, setTransferDirection] = useState<TransferDirection>('digital_to_cash');
   const [cancelMode, setCancelMode] = useState(false);
@@ -571,6 +574,7 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
       setProductName(transaction.productName);
       setQuantityStr(String(transaction.quantity || 1));
       setUnitPriceStr(String(transaction.unitPrice || transaction.amount));
+      setManualTotalStr(transaction.type === 'purchase' ? String(transaction.amount) : '');
       setSupplier(transaction.supplier);
       setTransferDirection(transaction.transferDirection);
       setCancelMode(false);
@@ -586,6 +590,19 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
   const expenseCategories = categories.filter((c) => c.kind === 'expense');
   const isCancelled = transaction.status === 'cancelled';
 
+  const purchaseQty = Math.max(0.01, Number(quantityStr.replace(',', '.')) || 1);
+  const purchaseUnitInput = Math.max(0, Number(unitPriceStr.replace(',', '.')) || 0);
+  const hasManualPurchaseTotal = manualTotalStr.trim() !== '';
+  const computedPurchaseTotal = hasManualPurchaseTotal
+    ? Math.max(0, Math.round(Number(manualTotalStr.replace(',', '.')) || 0))
+    : Math.round(purchaseQty * purchaseUnitInput);
+  const exactPurchaseUnitCost =
+    purchaseQty > 0
+      ? hasManualPurchaseTotal
+        ? Math.round((computedPurchaseTotal / purchaseQty) * 10000) / 10000
+        : Math.round(purchaseUnitInput * 10000) / 10000
+      : 0;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const pm =
@@ -597,11 +614,11 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
       } as { id: string; name: string; channel: PaymentChannel });
 
     let finalAmount = Math.round(Number(amountStr));
-    const qty = Math.max(0.01, Number(quantityStr.replace(',', '.')) || 1);
-    const unitP = Math.max(1, Math.round(Number(unitPriceStr) || 0));
+    const qty = purchaseQty;
+    const unitP = exactPurchaseUnitCost;
 
-    if (transaction.type === 'purchase' && unitP > 0 && qty > 0) {
-      finalAmount = Math.round(qty * unitP);
+    if (transaction.type === 'purchase') {
+      finalAmount = computedPurchaseTotal;
     }
 
     if (!finalAmount || finalAmount <= 0) {
@@ -710,10 +727,10 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
               {transaction.items.map((it) => (
                 <div
                   key={it.variantId ? `${it.productId}__${it.variantId}` : it.productId}
-                  className="flex items-center justify-between text-xs text-[#0E2B2E]"
+                  className="flex items-start justify-between gap-2 text-xs text-[#0E2B2E]"
                 >
-                  <span className="truncate">
-                    {formatQuantityFr(it.quantity)} {it.unit} · {it.name}
+                  <span className="break-words leading-snug min-w-0 flex-1">
+                    {formatQuantityFr(it.quantity)} {formatSaleItemUnit(it, it.quantity)} · {it.name}
                   </span>
                   <span className="font-semibold tabular-nums shrink-0">
                     {formatMoney(it.lineTotal, settings.currency, true)}
@@ -774,6 +791,73 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
               </button>
             </div>
           </div>
+        ) : confirmDelete ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-red-50 border border-red-200 p-4 space-y-2 text-xs text-red-950">
+              <p className="text-sm font-bold text-red-700 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 shrink-0" />
+                Supprimer définitivement cette opération ?
+              </p>
+              <p className="text-red-900/90 leading-relaxed">
+                <strong>
+                  {transaction.productName ||
+                    transaction.description ||
+                    (transaction.type === 'sale' ? 'Vente' : 'Opération')}
+                </strong>{' '}
+                ·{' '}
+                <span className="font-bold tabular-nums">
+                  {formatMoney(transaction.amount, settings.currency)}
+                </span>
+              </p>
+              <p className="text-red-800/80 leading-relaxed">
+                Cette action est irréversible : la ligne sera effacée définitivement de l’historique.
+                {transaction.type === 'sale' && !isCancelled && (
+                  <>
+                    {' '}
+                    Pour garder une trace tout en restaurant le stock, préférez{' '}
+                    <strong>« Annuler cette vente »</strong>.
+                  </>
+                )}
+              </p>
+            </div>
+            {errorMsg && (
+              <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {errorMsg}
+              </p>
+            )}
+            <div className="flex flex-col gap-2">
+              {transaction.type === 'sale' && !isCancelled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    setCancelMode(true);
+                  }}
+                  className="w-full py-3 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Ban className="w-4 h-4" />
+                  Plutôt annuler (garde l’historique)
+                </button>
+              )}
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="flex-1 py-3 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm"
+                >
+                  Garder
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleDelete()}
+                  className="flex-1 py-3 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-sm disabled:opacity-60"
+                >
+                  {saving ? 'Suppression...' : 'Oui, supprimer'}
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5">
             {transaction.type === 'purchase' ? (
@@ -796,6 +880,7 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
                     </label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="any"
                       min="0.01"
                       required
@@ -810,25 +895,45 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
                     </label>
                     <input
                       type="number"
-                      min="1"
-                      required
+                      inputMode="decimal"
+                      step="any"
+                      min="0.01"
+                      required={!hasManualPurchaseTotal}
                       value={unitPriceStr}
-                      onChange={(e) => setUnitPriceStr(e.target.value)}
+                      onChange={(e) => {
+                        setUnitPriceStr(e.target.value);
+                        setManualTotalStr('');
+                      }}
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm tabular-nums"
                     />
                   </div>
                 </div>
-                <div className="rounded-xl bg-[#F4F7FA] px-3.5 py-2.5 flex justify-between text-xs font-semibold text-[#0E2B2E]">
-                  <span>Total calculé</span>
-                  <span className="tabular-nums">
-                    {formatMoney(
-                      Math.round(
-                        Math.max(0.01, Number(quantityStr) || 0) *
-                          Math.max(0, Number(unitPriceStr) || 0)
-                      ),
-                      settings.currency
-                    )}
-                  </span>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Prix d’achat total ({settings.currency})
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    value={
+                      manualTotalStr !== ''
+                        ? manualTotalStr
+                        : computedPurchaseTotal > 0
+                          ? String(computedPurchaseTotal)
+                          : ''
+                    }
+                    onChange={(e) => setManualTotalStr(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-[#F7F9FA] px-3.5 py-2.5 text-sm font-bold text-[#006B68] tabular-nums"
+                  />
+                  {exactPurchaseUnitCost > 0 && (
+                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      Coût unitaire exact conservé :{' '}
+                      <strong className="text-[#0E2B2E]">
+                        {formatUnitPriceFr(exactPurchaseUnitCost, settings.currency, true)}
+                      </strong>
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -925,12 +1030,12 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Description</label>
-              <input
-                type="text"
+              <textarea
+                rows={description.length > 36 ? 2 : 1}
                 maxLength={250}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm resize-none leading-snug"
               />
             </div>
 
@@ -940,15 +1045,24 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
               </p>
             )}
 
-            {/* Cancel Sale Action Button */}
+            {/* Prominent Cancel Sale Action Button */}
             {transaction.type === 'sale' && !isCancelled && (
               <button
                 type="button"
                 onClick={() => setCancelMode(true)}
-                className="w-full py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full py-3 px-4 rounded-2xl border-2 border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 text-left flex items-center gap-3 transition-colors min-h-[54px]"
               >
-                <Ban className="w-4 h-4" />
-                Annuler cette vente (garde l’historique & restaure le stock)
+                <span className="w-9 h-9 rounded-xl bg-amber-400/30 text-amber-800 flex items-center justify-center shrink-0">
+                  <Ban className="w-5 h-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-bold leading-snug">
+                    Annuler cette vente (garde l’historique & restaure le stock)
+                  </span>
+                  <span className="block text-[11px] text-amber-900/80 leading-snug mt-0.5">
+                    Action recommandée pour corriger une erreur sans tout effacer
+                  </span>
+                </span>
               </button>
             )}
 
@@ -964,28 +1078,18 @@ export const TransactionEditModal: React.FC<TransactionEditModalProps> = ({
                 </button>
               )}
 
-              {!confirmDelete ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className={`${
-                    isCancelled ? 'flex-1 gap-2 px-4 text-xs font-semibold' : 'w-12'
-                  } h-12 rounded-full bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center shrink-0`}
-                  aria-label="Supprimer cette opération"
-                >
-                  <Trash2 className="w-5 h-5" />
-                  {isCancelled && <span>Supprimer définitivement</span>}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleDelete()}
-                  className="px-4 h-12 rounded-full bg-red-600 text-white font-semibold text-xs hover:bg-red-700 shrink-0"
-                >
-                  Confirmer suppression
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className={`${
+                  isCancelled ? 'flex-1 gap-2 px-4 text-xs font-semibold' : 'w-12'
+                } h-12 rounded-full bg-red-50 text-red-600 hover:bg-red-100 border border-red-200/70 flex items-center justify-center shrink-0 transition-colors`}
+                aria-label="Supprimer définitivement cette opération"
+                title="Supprimer définitivement"
+              >
+                <Trash2 className="w-5 h-5" />
+                {isCancelled && <span>Supprimer définitivement</span>}
+              </button>
             </div>
           </form>
         )}

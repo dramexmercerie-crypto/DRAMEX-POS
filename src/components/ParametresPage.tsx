@@ -5,6 +5,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Info,
   Lock,
   LogOut,
   Plus,
@@ -224,6 +225,11 @@ export const ParametresPage: React.FC = () => {
   };
 
   const expenseCategories = categories.filter((c) => c.kind === 'expense');
+  const hasAnyOpeningBalance =
+    (settings.openingCashBalance || 0) > 0 ||
+    (settings.openingWaveBalance || 0) > 0 ||
+    (settings.openingOrangeBalance || 0) > 0 ||
+    (settings.openingDigitalBalance || 0) > 0;
 
   return (
     <div className="min-h-full flex flex-col pos-header-bg">
@@ -302,6 +308,16 @@ export const ParametresPage: React.FC = () => {
                   Les ventes réalisées avec des produits du catalogue utilisent automatiquement le coût d’achat réel.
                 </p>
               </div>
+
+              {!hasAnyOpeningBalance && (
+                <div className="rounded-xl bg-[#EAF5F3] border border-[#C3DFDB] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#0E3A40]">
+                  <Info className="w-4 h-4 text-[#006B68] shrink-0 mt-0.5" />
+                  <p className="leading-snug">
+                    Aucun fond initial renseigné. Pour une trésorerie fidèle à la réalité, saisissez
+                    vos soldes de départ (Espèces, Wave, Orange Money, Autre digital).
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

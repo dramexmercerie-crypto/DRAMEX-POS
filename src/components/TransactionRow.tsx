@@ -8,7 +8,13 @@ import {
   UserMinus,
 } from 'lucide-react';
 import { TransactionRecord, TransactionType } from '../types';
-import { formatDateTimeFr, formatMoney, formatQuantityFr, getTodayStr } from '../utils/finance';
+import {
+  formatDateTimeFr,
+  formatMoney,
+  formatQuantityFr,
+  formatUnitPriceFr,
+  getTodayStr,
+} from '../utils/finance';
 
 export const TRANSACTION_TYPE_LABEL: Record<TransactionType, string> = {
   sale: 'Vente',
@@ -41,13 +47,13 @@ export const TransactionRow: React.FC<TransactionRowProps> = ({
   const itemsSummary =
     isSale && Array.isArray(tx.items) && tx.items.length > 0
       ? tx.items
-          .slice(0, 2)
+          .slice(0, 3)
           .map((it) => `${formatQuantityFr(it.quantity)}× ${it.name}`)
-          .join(', ') + (tx.items.length > 2 ? ` +${tx.items.length - 2}` : '')
+          .join(', ') + (tx.items.length > 3 ? ` +${tx.items.length - 3}` : '')
       : '';
 
   const primaryTitle = isPurchase
-    ? `${tx.productName} (${formatQuantityFr(tx.quantity)} × ${formatMoney(tx.unitPrice, currency, true)})`
+    ? `${tx.productName} (${formatQuantityFr(tx.quantity)} × ${formatUnitPriceFr(tx.unitPrice, currency, true)})`
     : tx.type === 'expense'
       ? `${tx.categoryName || 'Dépense'}${
           tx.description && tx.description !== tx.categoryName ? ` · ${tx.description}` : ''
@@ -117,13 +123,13 @@ export const TransactionRow: React.FC<TransactionRowProps> = ({
 
         <div className="min-w-0 flex-1">
           <p
-            className={`text-sm font-semibold truncate leading-snug ${
+            className={`text-sm font-semibold break-words leading-snug ${
               isCancelled ? 'text-slate-500 line-through' : 'text-[#0E2B2E]'
             }`}
           >
             {primaryTitle}
           </p>
-          <p className="text-xs text-slate-500 mt-0.5 truncate">
+          <p className="text-xs text-slate-500 mt-0.5 leading-snug break-words">
             {timeText} · {isCancelled ? 'Annulée' : TRANSACTION_TYPE_LABEL[tx.type]} · {methodText}
             {!isCancelled && tx.discount && tx.discount > 0
               ? ` · Rem. −${formatMoney(tx.discount, currency, true)}`

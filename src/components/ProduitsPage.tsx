@@ -21,7 +21,7 @@ import {
   ProductVariant,
 } from '../types';
 import { resizeImageToDataUrl } from '../utils/crypto';
-import { formatMoney, formatQuantityFr } from '../utils/finance';
+import { formatMoney, formatQuantityFr, formatUnitPriceFr } from '../utils/finance';
 import { ShopHeaderPill } from './ShopHeaderPill';
 
 interface ProduitsPageProps {
@@ -210,7 +210,8 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
       setErrorMsg('Saisissez le nom du produit.');
       return;
     }
-    const purchasePrice = Math.max(0, Math.round(Number(form.purchasePrice) || 0));
+    const parsedPurchaseRaw = Number(form.purchasePrice.replace(',', '.')) || 0;
+    const purchasePrice = Math.max(0, Math.round(parsedPurchaseRaw * 10000) / 10000);
     const salePrice = Math.max(0, Math.round(Number(form.salePrice) || 0));
     const stockQuantity = Math.max(0, Number(form.stockQuantity.replace(',', '.')) || 0);
     const lowStockThreshold = Math.max(0, Number(form.lowStockThreshold.replace(',', '.')) || 0);
@@ -232,7 +233,8 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
         setErrorMsg(`Saisissez un prix de vente valide pour « ${vName} ».`);
         return;
       }
-      const vPurchase = Math.max(0, Math.round(Number(row.purchasePrice) || 0));
+      const vPurchaseRaw = Number(row.purchasePrice.replace(',', '.')) || 0;
+      const vPurchase = Math.max(0, Math.round(vPurchaseRaw * 10000) / 10000);
       if (row.stockMode === 'parent') {
         const factor = Math.max(0, Number(row.parentQtyFactor.replace(',', '.')) || 0);
         if (factor <= 0) {
@@ -314,7 +316,7 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
     }
   };
 
-  const formPurchase = Math.max(0, Math.round(Number(form.purchasePrice) || 0));
+  const formPurchase = Math.max(0, Number(form.purchasePrice.replace(',', '.')) || 0);
   const formSale = Math.max(0, Math.round(Number(form.salePrice) || 0));
   const formUnitProfit = formSale - formPurchase;
   const formMarginPct = formSale > 0 ? Math.round((formUnitProfit / formSale) * 100) : 0;
@@ -536,7 +538,7 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                       </div>
 
                       <div className="mt-1 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                        <span>Achat : {formatMoney(p.purchasePrice, settings.currency, true)}</span>
+                        <span>Achat : {formatUnitPriceFr(p.purchasePrice, settings.currency, true)}</span>
                         <span
                           className={
                             unitProfit >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-rose-600'
@@ -687,7 +689,8 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                   </label>
                   <input
                     type="number"
-                    inputMode="numeric"
+                    inputMode="decimal"
+                    step="any"
                     min="0"
                     value={form.purchasePrice}
                     onChange={(e) =>
@@ -788,7 +791,7 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                   <div className="space-y-2.5">
                     {form.variants.map((v) => {
                       const vSale = Math.max(0, Math.round(Number(v.salePrice) || 0));
-                      const vPurchase = Math.max(0, Math.round(Number(v.purchasePrice) || 0));
+                      const vPurchase = Math.max(0, Number(v.purchasePrice.replace(',', '.')) || 0);
                       const vProfit = vSale - vPurchase;
                       const factorNum = Math.max(
                         0,
@@ -826,7 +829,8 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                               </label>
                               <input
                                 type="number"
-                                inputMode="numeric"
+                                inputMode="decimal"
+                                step="any"
                                 min="0"
                                 value={v.purchasePrice}
                                 onChange={(e) =>
@@ -834,7 +838,7 @@ export const ProduitsPage: React.FC<ProduitsPageProps> = ({ onNavigate }) => {
                                 }
                                 placeholder={
                                   v.stockMode === 'parent' && formPurchase > 0 && factorNum > 0
-                                    ? String(Math.round(formPurchase * factorNum))
+                                    ? String(Math.round(formPurchase * factorNum * 10000) / 10000)
                                     : '0'
                                 }
                                 className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"

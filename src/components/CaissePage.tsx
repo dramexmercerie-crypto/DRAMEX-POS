@@ -132,7 +132,7 @@ export const CaissePage: React.FC<CaissePageProps> = ({ onNavigate }) => {
         unitPrice,
         unitCost,
         lineTotal: Math.round(unitPrice * qty),
-        lineCost: Math.round(unitCost * qty),
+        lineCost: Math.round(unitCost * qty * 100) / 100,
       };
     });
   }, [cart]);

@@ -19,6 +19,36 @@ export function formatMoney(amount: number, currency = 'FCFA', compact = false):
   return `${formatted} ${unit}`;
 }
 
+export function formatUnitPriceFr(value: number, currency = 'FCFA', compact = true): string {
+  if (!Number.isFinite(value)) return `0 ${compact ? 'F' : currency}`;
+  const rounded = Math.round(value * 10000) / 10000;
+  const hasDecimals = Math.abs(rounded - Math.round(rounded)) > 1e-6;
+  const formatted = hasDecimals
+    ? rounded.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 4 }).replace(/\u202f|\u00a0/g, ' ')
+    : formatNumberFr(rounded);
+  return `${formatted} ${compact ? 'F' : currency}`;
+}
+
+export function formatSaleItemUnit(
+  item: { unit?: string; variantId?: string; variantName?: string; isVariant?: boolean },
+  quantity: number
+): string {
+  const hasVariant = Boolean(item.isVariant || item.variantId || item.variantName);
+  if (hasVariant) {
+    const rawUnit = (item.unit || '').trim().toLowerCase();
+    if (
+      rawUnit === 'paquet' ||
+      rawUnit === 'rouleau' ||
+      rawUnit === 'boîte' ||
+      rawUnit === 'sachet'
+    ) {
+      return quantity > 1 && !rawUnit.endsWith('s') ? `${rawUnit}s` : rawUnit;
+    }
+    return quantity > 1 ? 'lots' : 'lot';
+  }
+  return (item.unit || 'pièce').trim() || 'pièce';
+}
+
 export function toLocalDateStr(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -221,6 +251,7 @@ export interface ProductPerformanceRow {
   productId: string;
   name: string;
   unit: string;
+  isVariant?: boolean;
   quantitySold: number;
   revenue: number;
   cost: number;
@@ -379,15 +410,18 @@ export function computePeriodReport(
             (item.lineTotal ?? item.unitPrice * item.quantity) * discountRatio
           );
           const lineCost = Math.round(item.lineCost ?? item.unitCost * item.quantity);
+          const isVariant = Boolean(item.variantId || item.variantName);
           const prev = prodStatsMap.get(key) || {
             productId: key,
             name: item.name,
             unit: item.unit || 'pièce',
+            isVariant,
             quantitySold: 0,
             revenue: 0,
             cost: 0,
             profit: 0,
           };
+          prev.isVariant = prev.isVariant || isVariant;
           prev.quantitySold = Math.round((prev.quantitySold + item.quantity) * 100) / 100;
           prev.revenue += lineRev;
           prev.cost += lineCost;

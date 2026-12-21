@@ -5,8 +5,8 @@ import { AppPage, TransactionRecord } from '../types';
 import {
   formatDateFr,
   formatMoney,
-  formatNumberFr,
   formatQuantityFr,
+  formatUnitPriceFr,
   getMonthRange,
   getTodayStr,
 } from '../utils/finance';
@@ -57,11 +57,17 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
   );
 
   const qty = Math.max(0.01, Number(quantityStr.replace(',', '.')) || 0);
-  const unitPrice = Math.max(0, Math.round(Number(unitPriceStr) || 0));
-  const computedTotal =
-    manualTotalStr.trim() !== ''
-      ? Math.max(0, Math.round(Number(manualTotalStr) || 0))
-      : Math.round(qty * unitPrice);
+  const parsedUnitInput = Math.max(0, Number(unitPriceStr.replace(',', '.')) || 0);
+  const hasManualTotal = manualTotalStr.trim() !== '';
+  const computedTotal = hasManualTotal
+    ? Math.max(0, Math.round(Number(manualTotalStr.replace(',', '.')) || 0))
+    : Math.round(qty * parsedUnitInput);
+  const exactUnitCost =
+    qty > 0
+      ? hasManualTotal
+        ? Math.round((computedTotal / qty) * 10000) / 10000
+        : Math.round(parsedUnitInput * 10000) / 10000
+      : 0;
 
   const purchasesList = useMemo(
     () => transactions.filter((t) => t.type === 'purchase' && t.status !== 'cancelled'),
@@ -117,7 +123,9 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
       return;
     }
     const effectiveUnit =
-      unitPrice > 0 ? unitPrice : Math.max(1, Math.round(computedTotal / Math.max(0.01, qty)));
+      exactUnitCost > 0
+        ? exactUnitCost
+        : Math.max(0.0001, Math.round((computedTotal / Math.max(0.01, qty)) * 10000) / 10000);
 
     const selectedPm =
       activeMethods.find((m) => m.id === paymentMethodId) || activeMethods[0];
@@ -163,7 +171,7 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
         quantity: qty,
         unitPrice: effectiveUnit,
         supplier: supplier.trim(),
-        description: `${cleanName} (${formatQuantityFr(qty)} × ${formatNumberFr(effectiveUnit)} ${settings.currency})`,
+        description: `${cleanName} (${formatQuantityFr(qty)} × ${formatUnitPriceFr(effectiveUnit, settings.currency, true)})`,
         dateStr,
         occurredAt: Date.now(),
       });
@@ -361,15 +369,16 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
                 </label>
                 <input
                   type="number"
-                  inputMode="numeric"
-                  min="1"
-                  required
+                  inputMode="decimal"
+                  step="any"
+                  min="0.01"
+                  required={!hasManualTotal}
                   value={unitPriceStr}
                   onChange={(e) => {
                     setUnitPriceStr(e.target.value);
                     setManualTotalStr('');
                   }}
-                  placeholder="Ex : 500"
+                  placeholder={exactUnitCost > 0 ? formatUnitPriceFr(exactUnitCost, settings.currency, true) : 'Ex : 32,5'}
                   className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold tabular-nums focus:outline-none focus:border-[#006B68]"
                 />
               </div>
@@ -405,9 +414,20 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
                       : ''
                 }
                 onChange={(e) => setManualTotalStr(e.target.value)}
-                placeholder="Calculé automatiquement"
+                placeholder="Ex : 6 500 (calculé automatiquement ou saisi)"
                 className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-lg font-bold text-[#006B68] tabular-nums focus:outline-none focus:border-[#006B68]"
               />
+              {qty > 0 && exactUnitCost > 0 && (
+                <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                  Coût unitaire exact conservé pour le CMV :{' '}
+                  <strong className="text-[#0E2B2E]">
+                    {formatUnitPriceFr(exactUnitCost, settings.currency, true)}
+                  </strong>
+                  {Math.abs(exactUnitCost - Math.round(exactUnitCost)) > 1e-6 && (
+                    <span> · calculé sur {formatQuantityFr(qty)} unités</span>
+                  )}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -500,14 +520,14 @@ export const AchatsPage: React.FC<AchatsPageProps> = ({ onNavigate }) => {
                     className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-[#F8FAFB] transition-colors"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#0E2B2E] truncate">
+                      <p className="text-sm font-semibold text-[#0E2B2E] break-words leading-snug">
                         {tx.productName} ·{' '}
                         <span className="font-normal text-slate-600">
                           {formatQuantityFr(tx.quantity)} ×{' '}
-                          {formatMoney(tx.unitPrice, settings.currency, true)}
+                          {formatUnitPriceFr(tx.unitPrice, settings.currency, true)}
                         </span>
                       </p>
-                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      <p className="text-xs text-slate-500 mt-0.5 break-words">
                         {formatDateFr(tx.dateStr)} · {tx.paymentMethodName}
                         {tx.supplier ? ` · ${tx.supplier}` : ''}
                       </p>
